@@ -38,6 +38,7 @@ import {
   ChevronUp,
   Plus,
   Trash2,
+  Pencil,
 } from 'lucide-react';
 import { GAME_ROOM_PRESETS, INITIAL_GAME_ROOM_STATUS } from '@/lib/member-data';
 import { GameRoomPreset, GameRoomDisplayStatus, GameRoomMediaItem } from '@/lib/types';
@@ -139,6 +140,7 @@ export default function GameRoomPage() {
   const [customPresets, setCustomPresets] = useState<GameRoomPreset[]>([]);
   const [presetFilter, setPresetFilter] = useState<'all' | 'official' | 'mine' | 'public'>('all');
   const [isCustomPresetModalOpen, setIsCustomPresetModalOpen] = useState<boolean>(false);
+  const [editingPreset, setEditingPreset] = useState<GameRoomPreset | null>(null);
   const [isLoadingPresets, setIsLoadingPresets] = useState<boolean>(false);
   const [displayStatus, setDisplayStatus] = useState<GameRoomDisplayStatus>(INITIAL_GAME_ROOM_STATUS);
   const [brightness, setBrightness] = useState<number>(85);
@@ -760,6 +762,18 @@ export default function GameRoomPage() {
     }
   };
 
+  // Create / Edit Custom Preset Open Handlers
+  const handleOpenCreatePreset = () => {
+    setEditingPreset(null);
+    setIsCustomPresetModalOpen(true);
+  };
+
+  const handleOpenEditPreset = (preset: GameRoomPreset, e: React.MouseEvent) => {
+    e.stopPropagation();
+    setEditingPreset(preset);
+    setIsCustomPresetModalOpen(true);
+  };
+
   // Delete Custom Preset Handler
   const handleDeleteCustomPreset = async (preset: GameRoomPreset, e: React.MouseEvent) => {
     e.stopPropagation();
@@ -1346,7 +1360,7 @@ export default function GameRoomPage() {
                 {/* Create Custom Preset Button */}
                 <button
                   type="button"
-                  onClick={() => setIsCustomPresetModalOpen(true)}
+                  onClick={handleOpenCreatePreset}
                   className="py-2 px-4 rounded-xl bg-gradient-to-r from-[#344ea2] to-[#f16622] hover:opacity-95 text-white font-bold text-xs transition-all shadow-xs flex items-center gap-1.5 cursor-pointer shrink-0 justify-center"
                 >
                   <Plus className="w-4 h-4" />
@@ -1367,7 +1381,7 @@ export default function GameRoomPage() {
                     </p>
                     <button
                       type="button"
-                      onClick={() => setIsCustomPresetModalOpen(true)}
+                      onClick={handleOpenCreatePreset}
                       className="inline-flex items-center gap-1.5 py-2 px-4 rounded-xl bg-[#344ea2] hover:bg-[#2b4085] text-white font-bold text-xs shadow-xs cursor-pointer transition-colors"
                     >
                       <Plus className="w-4 h-4" />
@@ -1382,7 +1396,7 @@ export default function GameRoomPage() {
                       preset.cardId &&
                       (preset.cardId === cleanUserCard || preset.cardId.includes(cleanUserCard))
                     );
-                    const canDelete = preset.isCustom && (isOwner || isDevMode);
+                    const canManage = preset.isCustom && (isOwner || isDevMode);
 
                     return (
                       <div
@@ -1441,19 +1455,33 @@ export default function GameRoomPage() {
                                 style={{ backgroundColor: preset.lightingHex }}
                                 title={`Chamber Light: ${preset.lightingName}`}
                               />
-                              {canDelete && (
-                                <button
-                                  type="button"
-                                  onClick={(e) => handleDeleteCustomPreset(preset, e)}
-                                  className={`p-1 rounded-lg transition-colors cursor-pointer ${
-                                    isCurrent
-                                      ? 'text-stone-400 hover:text-red-400 hover:bg-stone-800'
-                                      : 'text-stone-400 hover:text-red-600 hover:bg-red-50'
-                                  }`}
-                                  title="Delete custom preset"
-                                >
-                                  <Trash2 className="w-3.5 h-3.5" />
-                                </button>
+                              {canManage && (
+                                <div className="flex items-center gap-0.5">
+                                  <button
+                                    type="button"
+                                    onClick={(e) => handleOpenEditPreset(preset, e)}
+                                    className={`p-1 rounded-lg transition-colors cursor-pointer ${
+                                      isCurrent
+                                        ? 'text-stone-300 hover:text-white hover:bg-stone-800'
+                                        : 'text-stone-400 hover:text-[#344ea2] hover:bg-blue-50'
+                                    }`}
+                                    title="Edit custom preset"
+                                  >
+                                    <Pencil className="w-3.5 h-3.5" />
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={(e) => handleDeleteCustomPreset(preset, e)}
+                                    className={`p-1 rounded-lg transition-colors cursor-pointer ${
+                                      isCurrent
+                                        ? 'text-stone-400 hover:text-red-400 hover:bg-stone-800'
+                                        : 'text-stone-400 hover:text-red-600 hover:bg-red-50'
+                                    }`}
+                                    title="Delete custom preset"
+                                  >
+                                    <Trash2 className="w-3.5 h-3.5" />
+                                  </button>
+                                </div>
                               )}
                             </div>
                           </div>
@@ -2533,18 +2561,31 @@ export default function GameRoomPage() {
         </div>
       )}
 
-      {/* Custom Game Room Preset Creator Modal */}
+      {/* Custom Game Room Preset Creator & Editor Modal */}
       <CustomPresetModal
         isOpen={isCustomPresetModalOpen}
-        onClose={() => setIsCustomPresetModalOpen(false)}
+        onClose={() => {
+          setIsCustomPresetModalOpen(false);
+          setEditingPreset(null);
+        }}
         onPresetSaved={(savedPreset) => {
-          setCustomPresets((prev) => [savedPreset, ...prev.filter((p) => p.id !== savedPreset.id)]);
-          setTriggerNotice(`Arcane Preset "${savedPreset.name}" saved!`);
+          setCustomPresets((prev) => {
+            const exists = prev.some((p) => p.id === savedPreset.id);
+            if (exists) {
+              return prev.map((p) => (p.id === savedPreset.id ? savedPreset : p));
+            }
+            return [savedPreset, ...prev];
+          });
+          if (activePreset.id === savedPreset.id) {
+            setActivePreset(savedPreset);
+          }
+          setTriggerNotice(`Arcane Preset "${savedPreset.name}" ${editingPreset ? 'updated' : 'saved'}!`);
           setTimeout(() => setTriggerNotice(null), 3500);
         }}
         mediaItems={customMediaList}
         cardId={activeCardId}
         userName={currentUserName}
+        presetToEdit={editingPreset}
       />
 
       {/* Screen Mirroring Modal */}
