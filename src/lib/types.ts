@@ -103,10 +103,19 @@ export interface GameRoomPreset {
   description: string;
   lightingName: string;
   lightingHex: string;
+  brightness?: number;
   windowMedia: string;
+  windowMediaUrl?: string;
   frameMedia: string;
+  frameMediaUrl?: string;
   tableMedia: string;
+  tableMediaUrl?: string;
   tag: string;
+  cardId?: string;
+  uploaderName?: string;
+  visibility?: 'public' | 'private';
+  isCustom?: boolean;
+  createdAt?: string;
 }
 
 export interface GameRoomDisplayStatus {

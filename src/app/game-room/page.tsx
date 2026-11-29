@@ -37,10 +37,16 @@ import {
   ChevronDown,
   ChevronUp,
   Plus,
+  Trash2,
 } from 'lucide-react';
 import { GAME_ROOM_PRESETS, INITIAL_GAME_ROOM_STATUS } from '@/lib/member-data';
 import { GameRoomPreset, GameRoomDisplayStatus, GameRoomMediaItem } from '@/lib/types';
-import { fetchGameRoomMedia } from '@/lib/neon';
+import {
+  fetchGameRoomMedia,
+  fetchGameRoomPresets,
+  deleteGameRoomPreset,
+  normalizeNfcTapCard,
+} from '@/lib/neon';
 import { useDevMode } from '@/context/DevModeContext';
 import { useAuth } from '@/context/AuthContext';
 import { ScreenMirrorModal } from '@/components/game-room/ScreenMirrorModal';
@@ -48,6 +54,7 @@ import { MediaLibraryManager } from '@/components/game-room/MediaLibraryManager'
 import { GridCalibrationCard } from '@/components/game-room/GridCalibrationCard';
 import { HubspaceSettingsCard } from '@/components/game-room/HubspaceSettingsCard';
 import { PresetCreatorCard } from '@/components/game-room/PresetCreatorCard';
+import { CustomPresetModal } from '@/components/game-room/CustomPresetModal';
 
 // Server Preset Mapping (translates app preset IDs to the Mini PC server preset IDs)
 const PRESET_TO_SERVER_ID: Record<string, string> = {
@@ -129,6 +136,10 @@ export default function GameRoomPage() {
 
   // Controller State
   const [activePreset, setActivePreset] = useState<GameRoomPreset>(GAME_ROOM_PRESETS[0]);
+  const [customPresets, setCustomPresets] = useState<GameRoomPreset[]>([]);
+  const [presetFilter, setPresetFilter] = useState<'all' | 'official' | 'mine' | 'public'>('all');
+  const [isCustomPresetModalOpen, setIsCustomPresetModalOpen] = useState<boolean>(false);
+  const [isLoadingPresets, setIsLoadingPresets] = useState<boolean>(false);
   const [displayStatus, setDisplayStatus] = useState<GameRoomDisplayStatus>(INITIAL_GAME_ROOM_STATUS);
   const [brightness, setBrightness] = useState<number>(85);
   const [isBlackout, setIsBlackout] = useState<boolean>(false);
@@ -182,9 +193,61 @@ export default function GameRoomPage() {
     }
   };
 
+  const loadCustomPresets = async () => {
+    setIsLoadingPresets(true);
+    try {
+      const presets = await fetchGameRoomPresets(activeCardId || undefined, isDevMode);
+      setCustomPresets(presets);
+    } catch (err) {
+      console.warn('Error loading custom presets in GameRoomPage:', err);
+    } finally {
+      setIsLoadingPresets(false);
+    }
+  };
+
   useEffect(() => {
     loadCustomMedia(false);
+    loadCustomPresets();
   }, [activeCardId, isDevMode]);
+
+  const cleanUserCard = useMemo(() => {
+    return activeCardId ? normalizeNfcTapCard(activeCardId) || activeCardId : '';
+  }, [activeCardId]);
+
+  const allPresets = useMemo(() => {
+    return [...GAME_ROOM_PRESETS, ...customPresets];
+  }, [customPresets]);
+
+  const filteredPresets = useMemo(() => {
+    if (presetFilter === 'official') {
+      return GAME_ROOM_PRESETS;
+    }
+    if (presetFilter === 'mine') {
+      if (!cleanUserCard) return [];
+      const norm = normalizeNfcTapCard(cleanUserCard) || cleanUserCard;
+      return customPresets.filter((p) => {
+        const tokens = (p.cardId || '').split(/[,;\s]+/).map((t) => normalizeNfcTapCard(t.trim()) || t.trim());
+        return tokens.includes(cleanUserCard) || tokens.includes(norm) || p.cardId === cleanUserCard || p.cardId === norm;
+      });
+    }
+    if (presetFilter === 'public') {
+      return customPresets.filter((p) => p.visibility !== 'private');
+    }
+    return allPresets;
+  }, [presetFilter, allPresets, customPresets, cleanUserCard]);
+
+  const myCustomPresetCount = useMemo(() => {
+    if (!cleanUserCard) return 0;
+    const norm = normalizeNfcTapCard(cleanUserCard) || cleanUserCard;
+    return customPresets.filter((p) => {
+      const tokens = (p.cardId || '').split(/[,;\s]+/).map((t) => normalizeNfcTapCard(t.trim()) || t.trim());
+      return tokens.includes(cleanUserCard) || tokens.includes(norm) || p.cardId === cleanUserCard || p.cardId === norm;
+    }).length;
+  }, [customPresets, cleanUserCard]);
+
+  const publicCustomPresetCount = useMemo(() => {
+    return customPresets.filter((p) => p.visibility !== 'private').length;
+  }, [customPresets]);
 
   // Screen-specific categorized custom media
   const customTableMaps = useMemo(() => {
@@ -659,6 +722,18 @@ export default function GameRoomPage() {
       tableProjector: { online: true, currentScene: preset.tableMedia },
     });
 
+    // If preset defines custom media URLs, cast them to the physical screens
+    if (preset.tableMediaUrl) {
+      castMediaToScreen('table', preset.tableMedia, preset.tableMediaUrl, 'map');
+    }
+    if (preset.windowMediaUrl) {
+      const isVid = Boolean(preset.windowMediaUrl.match(/\.(mp4|webm)$/i));
+      castMediaToScreen('window', preset.windowMedia, preset.windowMediaUrl, isVid ? 'video' : 'window');
+    }
+    if (preset.frameMediaUrl) {
+      castMediaToScreen('frame', preset.frameMedia, preset.frameMediaUrl, 'frame');
+    }
+
     setTriggerNotice(`Loaded: ${preset.name}`);
     setTimeout(() => setTriggerNotice(null), 3000);
 
@@ -670,7 +745,7 @@ export default function GameRoomPage() {
         const res = await fetch(`${cleanUrl}/api/scene`, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ id: serverPresetId }),
+          body: JSON.stringify({ id: serverPresetId, custom: preset.isCustom ? preset : undefined }),
         });
         if (res.ok) {
           setConnectionStatus('connected');
@@ -682,6 +757,20 @@ export default function GameRoomPage() {
         console.warn('[Game Room] Failed to reach local controller:', e);
         setConnectionStatus('offline');
       }
+    }
+  };
+
+  // Delete Custom Preset Handler
+  const handleDeleteCustomPreset = async (preset: GameRoomPreset, e: React.MouseEvent) => {
+    e.stopPropagation();
+    if (!confirm(`Are you sure you want to delete custom preset "${preset.name}"?`)) return;
+    const ok = await deleteGameRoomPreset(preset.id);
+    if (ok) {
+      setCustomPresets((prev) => prev.filter((p) => p.id !== preset.id));
+      setTriggerNotice(`Preset "${preset.name}" removed from library.`);
+      setTimeout(() => setTriggerNotice(null), 3000);
+    } else {
+      alert('Could not delete preset. Please try again.');
     }
   };
 
@@ -1146,7 +1235,7 @@ export default function GameRoomPage() {
               }`}
             >
               <Sparkles className="w-3.5 h-3.5" />
-              <span>✨ Arcane Presets ({GAME_ROOM_PRESETS.length})</span>
+              <span>✨ Arcane Presets ({allPresets.length})</span>
             </button>
 
             <button
@@ -1203,88 +1292,229 @@ export default function GameRoomPage() {
 
           {/* Sub-Tab 1: Arcane Presets Grid */}
           {remoteSubTab === 'presets' && (
-            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
-              {GAME_ROOM_PRESETS.map((preset) => {
-                const isCurrent = activePreset.id === preset.id;
-                return (
-                  <div
-                    key={preset.id}
-                    onClick={() => handleSelectPreset(preset)}
-                    className={`p-5 rounded-2xl border transition-all cursor-pointer flex flex-col justify-between text-left relative overflow-hidden ${
-                      isCurrent
-                        ? 'bg-stone-900 text-white border-amber-400 shadow-md ring-2 ring-amber-400/20'
-                        : 'bg-white text-stone-800 border-stone-200 hover:border-[#3bc0cd] hover:shadow-xs'
+            <div className="space-y-4">
+              {/* Presets Filter & Action Bar */}
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 p-4 rounded-2xl bg-white border border-stone-200 shadow-xs">
+                {/* Filter Pills */}
+                <div className="flex items-center gap-1.5 overflow-x-auto pb-1 sm:pb-0">
+                  <button
+                    type="button"
+                    onClick={() => setPresetFilter('all')}
+                    className={`py-1.5 px-3 rounded-xl text-xs font-bold transition-all cursor-pointer shrink-0 ${
+                      presetFilter === 'all'
+                        ? 'bg-[#344ea2] text-white shadow-xs'
+                        : 'bg-stone-100 text-stone-600 hover:bg-stone-200'
                     }`}
                   >
-                    <div>
-                      <div className="flex items-center justify-between mb-2">
-                        <span
-                          className={`text-[10px] font-bold uppercase tracking-wider px-2 py-0.5 rounded-full ${
-                            isCurrent
-                              ? 'bg-amber-400/20 text-amber-300 border border-amber-400/30'
-                              : 'bg-stone-100 text-stone-600'
-                          }`}
-                        >
-                          {preset.tag}
-                        </span>
+                    All ({allPresets.length})
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setPresetFilter('official')}
+                    className={`py-1.5 px-3 rounded-xl text-xs font-bold transition-all cursor-pointer shrink-0 ${
+                      presetFilter === 'official'
+                        ? 'bg-[#344ea2] text-white shadow-xs'
+                        : 'bg-stone-100 text-stone-600 hover:bg-stone-200'
+                    }`}
+                  >
+                    ✨ Official ({GAME_ROOM_PRESETS.length})
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setPresetFilter('mine')}
+                    className={`py-1.5 px-3 rounded-xl text-xs font-bold transition-all cursor-pointer shrink-0 ${
+                      presetFilter === 'mine'
+                        ? 'bg-[#344ea2] text-white shadow-xs'
+                        : 'bg-stone-100 text-stone-600 hover:bg-stone-200'
+                    }`}
+                  >
+                    👤 My Presets ({myCustomPresetCount})
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setPresetFilter('public')}
+                    className={`py-1.5 px-3 rounded-xl text-xs font-bold transition-all cursor-pointer shrink-0 ${
+                      presetFilter === 'public'
+                        ? 'bg-[#344ea2] text-white shadow-xs'
+                        : 'bg-stone-100 text-stone-600 hover:bg-stone-200'
+                    }`}
+                  >
+                    🌐 Community ({publicCustomPresetCount})
+                  </button>
+                </div>
 
-                        {/* Lighting Color Indicator Orb */}
-                        <div className="flex items-center gap-1.5 text-[11px] font-mono">
-                          <span
-                            className="w-3.5 h-3.5 rounded-full border border-black/20 shadow-xs"
-                            style={{ backgroundColor: preset.lightingHex }}
-                          />
-                        </div>
-                      </div>
+                {/* Create Custom Preset Button */}
+                <button
+                  type="button"
+                  onClick={() => setIsCustomPresetModalOpen(true)}
+                  className="py-2 px-4 rounded-xl bg-gradient-to-r from-[#344ea2] to-[#f16622] hover:opacity-95 text-white font-bold text-xs transition-all shadow-xs flex items-center gap-1.5 cursor-pointer shrink-0 justify-center"
+                >
+                  <Plus className="w-4 h-4" />
+                  <span>Create Custom Preset</span>
+                </button>
+              </div>
 
-                      <h3 className="font-fredoka text-lg font-bold mb-1">
-                        {preset.name}
-                      </h3>
-                      <p
-                        className={`text-xs leading-relaxed mb-4 ${
-                          isCurrent ? 'text-stone-300' : 'text-stone-500'
+              {/* Grid of Presets */}
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
+                {filteredPresets.length === 0 ? (
+                  <div className="col-span-full p-8 rounded-2xl border border-dashed border-stone-300 text-center space-y-3 bg-stone-50">
+                    <Sparkles className="w-8 h-8 text-amber-500 mx-auto" />
+                    <p className="text-sm font-bold text-stone-700">No presets found in this view.</p>
+                    <p className="text-xs text-stone-500 max-w-sm mx-auto">
+                      {presetFilter === 'mine'
+                        ? "You haven't forged any personal presets yet. Tap below to create your first!"
+                        : "Craft your own custom combination of lighting, window atmosphere, portrait art, and battlemaps."}
+                    </p>
+                    <button
+                      type="button"
+                      onClick={() => setIsCustomPresetModalOpen(true)}
+                      className="inline-flex items-center gap-1.5 py-2 px-4 rounded-xl bg-[#344ea2] hover:bg-[#2b4085] text-white font-bold text-xs shadow-xs cursor-pointer transition-colors"
+                    >
+                      <Plus className="w-4 h-4" />
+                      <span>Craft New Preset</span>
+                    </button>
+                  </div>
+                ) : (
+                  filteredPresets.map((preset) => {
+                    const isCurrent = activePreset.id === preset.id;
+                    const isOwner = Boolean(
+                      cleanUserCard &&
+                      preset.cardId &&
+                      (preset.cardId === cleanUserCard || preset.cardId.includes(cleanUserCard))
+                    );
+                    const canDelete = preset.isCustom && (isOwner || isDevMode);
+
+                    return (
+                      <div
+                        key={preset.id}
+                        onClick={() => handleSelectPreset(preset)}
+                        className={`p-5 rounded-2xl border transition-all cursor-pointer flex flex-col justify-between text-left relative overflow-hidden ${
+                          isCurrent
+                            ? 'bg-stone-900 text-white border-amber-400 shadow-md ring-2 ring-amber-400/20'
+                            : 'bg-white text-stone-800 border-stone-200 hover:border-[#3bc0cd] hover:shadow-xs'
                         }`}
                       >
-                        {preset.description}
-                      </p>
-                    </div>
+                        <div>
+                          <div className="flex items-center justify-between mb-2 gap-2">
+                            <div className="flex items-center gap-1.5 flex-wrap">
+                              <span
+                                className={`text-[10px] font-bold uppercase tracking-wider px-2 py-0.5 rounded-full ${
+                                  isCurrent
+                                    ? 'bg-amber-400/20 text-amber-300 border border-amber-400/30'
+                                    : 'bg-stone-100 text-stone-600'
+                                }`}
+                              >
+                                {preset.tag}
+                              </span>
 
-                    <div
-                      className={`pt-3 border-t text-[11px] space-y-1 ${
-                        isCurrent
-                          ? 'border-stone-800 text-stone-400'
-                          : 'border-stone-100 text-stone-500'
-                      }`}
-                    >
-                      <div className="flex items-center justify-between">
-                        <span>🪟 Window:</span>
-                        <span className="font-medium truncate max-w-[150px]">
-                          {preset.windowMedia}
-                        </span>
-                      </div>
-                      <div className="flex items-center justify-between">
-                        <span>🖼️ Frame:</span>
-                        <span className="font-medium truncate max-w-[150px]">
-                          {preset.frameMedia}
-                        </span>
-                      </div>
-                      <div className="flex items-center justify-between">
-                        <span>🗺️ Map:</span>
-                        <span className="font-medium truncate max-w-[150px]">
-                          {preset.tableMedia}
-                        </span>
-                      </div>
-                    </div>
+                              {preset.isCustom && (
+                                <span
+                                  className={`text-[9px] font-bold uppercase tracking-wider px-2 py-0.5 rounded-full flex items-center gap-1 ${
+                                    preset.visibility === 'private'
+                                      ? isCurrent
+                                        ? 'bg-stone-800 text-stone-300 border border-stone-700'
+                                        : 'bg-stone-100 text-stone-600 border border-stone-200'
+                                      : isCurrent
+                                        ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/30'
+                                        : 'bg-emerald-50 text-emerald-700 border border-emerald-200'
+                                  }`}
+                                >
+                                  {preset.visibility === 'private' ? (
+                                    <>
+                                      <Lock className="w-2.5 h-2.5" />
+                                      <span>Just Me</span>
+                                    </>
+                                  ) : (
+                                    <>
+                                      <Globe className="w-2.5 h-2.5" />
+                                      <span>Community</span>
+                                    </>
+                                  )}
+                                </span>
+                              )}
+                            </div>
 
-                    {isCurrent && (
-                      <div className="mt-3 flex items-center justify-center gap-1.5 py-1.5 rounded-xl bg-amber-400/15 text-amber-300 text-xs font-semibold">
-                        <Check className="w-3.5 h-3.5" />
-                        <span>Active Scene</span>
+                            {/* Lighting Color Indicator Orb & Actions */}
+                            <div className="flex items-center gap-1.5 text-[11px] font-mono shrink-0">
+                              <span
+                                className="w-3.5 h-3.5 rounded-full border border-black/20 shadow-xs"
+                                style={{ backgroundColor: preset.lightingHex }}
+                                title={`Chamber Light: ${preset.lightingName}`}
+                              />
+                              {canDelete && (
+                                <button
+                                  type="button"
+                                  onClick={(e) => handleDeleteCustomPreset(preset, e)}
+                                  className={`p-1 rounded-lg transition-colors cursor-pointer ${
+                                    isCurrent
+                                      ? 'text-stone-400 hover:text-red-400 hover:bg-stone-800'
+                                      : 'text-stone-400 hover:text-red-600 hover:bg-red-50'
+                                  }`}
+                                  title="Delete custom preset"
+                                >
+                                  <Trash2 className="w-3.5 h-3.5" />
+                                </button>
+                              )}
+                            </div>
+                          </div>
+
+                          <h3 className="font-fredoka text-lg font-bold mb-1">
+                            {preset.name}
+                          </h3>
+
+                          {preset.uploaderName && preset.isCustom && (
+                            <p className={`text-[10px] font-medium mb-1.5 ${isCurrent ? 'text-amber-300/80' : 'text-[#f16622]'}`}>
+                              By {preset.uploaderName}
+                            </p>
+                          )}
+
+                          <p
+                            className={`text-xs leading-relaxed mb-4 ${
+                              isCurrent ? 'text-stone-300' : 'text-stone-500'
+                            }`}
+                          >
+                            {preset.description}
+                          </p>
+                        </div>
+
+                        <div
+                          className={`pt-3 border-t text-[11px] space-y-1 ${
+                            isCurrent
+                              ? 'border-stone-800 text-stone-400'
+                              : 'border-stone-100 text-stone-500'
+                          }`}
+                        >
+                          <div className="flex items-center justify-between">
+                            <span>🪟 Window:</span>
+                            <span className="font-medium truncate max-w-[150px]">
+                              {preset.windowMedia}
+                            </span>
+                          </div>
+                          <div className="flex items-center justify-between">
+                            <span>🖼️ Frame:</span>
+                            <span className="font-medium truncate max-w-[150px]">
+                              {preset.frameMedia}
+                            </span>
+                          </div>
+                          <div className="flex items-center justify-between">
+                            <span>🗺️ Map:</span>
+                            <span className="font-medium truncate max-w-[150px]">
+                              {preset.tableMedia}
+                            </span>
+                          </div>
+                        </div>
+
+                        {isCurrent && (
+                          <div className="mt-3 flex items-center justify-center gap-1.5 py-1.5 rounded-xl bg-amber-400/15 text-amber-300 text-xs font-semibold">
+                            <Check className="w-3.5 h-3.5" />
+                            <span>Active Scene</span>
+                          </div>
+                        )}
                       </div>
-                    )}
-                  </div>
-                );
-              })}
+                    );
+                  })
+                )}
+              </div>
             </div>
           )}
 
@@ -2302,6 +2532,20 @@ export default function GameRoomPage() {
           </div>
         </div>
       )}
+
+      {/* Custom Game Room Preset Creator Modal */}
+      <CustomPresetModal
+        isOpen={isCustomPresetModalOpen}
+        onClose={() => setIsCustomPresetModalOpen(false)}
+        onPresetSaved={(savedPreset) => {
+          setCustomPresets((prev) => [savedPreset, ...prev.filter((p) => p.id !== savedPreset.id)]);
+          setTriggerNotice(`Arcane Preset "${savedPreset.name}" saved!`);
+          setTimeout(() => setTriggerNotice(null), 3500);
+        }}
+        mediaItems={customMediaList}
+        cardId={activeCardId}
+        userName={currentUserName}
+      />
 
       {/* Screen Mirroring Modal */}
       <ScreenMirrorModal
