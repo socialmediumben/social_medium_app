@@ -2303,21 +2303,27 @@ export async function uploadGameRoomMedia(input: {
   fileName: string;
   mimeType: string;
 }): Promise<{ success: boolean; item?: GameRoomMediaItem; error?: string }> {
+  const payload = {
+    action: 'upload_gameroom_media',
+    cardId: input.cardId,
+    uploaderName: input.uploaderName || '',
+    title: input.title,
+    type: input.type,
+    targetScreen: input.targetScreen || 'table',
+    visibility: input.visibility || 'public',
+    file: input.fileData,
+    image: input.fileData,
+    data: input.fileData,
+    fileName: input.fileName,
+    mimeType: input.mimeType,
+    timestamp: new Date().toISOString(),
+  };
+
   try {
     const res = await fetch(`${NEON_PROXY_URL}/api/gameroom-media`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        cardId: input.cardId,
-        uploaderName: input.uploaderName || '',
-        title: input.title,
-        type: input.type,
-        targetScreen: input.targetScreen || 'table',
-        visibility: input.visibility || 'public',
-        file: input.fileData,
-        fileName: input.fileName,
-        mimeType: input.mimeType,
-      }),
+      body: JSON.stringify(payload),
     });
 
     const text = await res.text();
@@ -2325,17 +2331,64 @@ export async function uploadGameRoomMedia(input: {
     try {
       data = JSON.parse(text);
     } catch {
-      return {
-        success: false,
-        error: `Server error (HTTP ${res.status}): ${text.substring(0, 150)}`,
-      };
+      data = {};
     }
 
     if (res.ok && data.success && data.item) {
       return { success: true, item: data.item };
     }
-    return { success: false, error: data.error || 'Upload failed' };
+
+    // Direct Google Apps Script Web App fallback if proxy encountered an issue
+    console.warn('[Game Room Media] Proxy notice:', data.error || res.status, '- attempting Google Drive upload...');
+    const directRes = await fetch('https://script.google.com/macros/s/AKfycbw8sI54Tsza9NwwLd-Id3DgGBg69L4N0VxwSp9d3_dryLdSB5CvmPGtPpzt2uymKRjwcQ/exec', {
+      method: 'POST',
+      headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+      body: JSON.stringify(payload),
+    });
+    const directData = await directRes.json();
+    if (directData && (directData.status === 'success' || directData.success)) {
+      const item: GameRoomMediaItem = directData.item || {
+        id: directData.fileId || `media_${Date.now()}`,
+        fileId: directData.fileId || '',
+        cardId: input.cardId,
+        uploaderName: input.uploaderName || '',
+        title: input.title,
+        type: (input.type as any) || 'map',
+        targetScreen: (input.targetScreen as any) || 'table',
+        visibility: input.visibility || 'public',
+        url: directData.url || '',
+        downloadUrl: directData.downloadUrl || directData.url || '',
+        timestamp: new Date().toISOString(),
+      };
+      return { success: true, item };
+    }
+
+    return { success: false, error: data.error || directData.message || 'Upload failed' };
   } catch (err: any) {
+    try {
+      const directRes = await fetch('https://script.google.com/macros/s/AKfycbw8sI54Tsza9NwwLd-Id3DgGBg69L4N0VxwSp9d3_dryLdSB5CvmPGtPpzt2uymKRjwcQ/exec', {
+        method: 'POST',
+        headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+        body: JSON.stringify(payload),
+      });
+      const directData = await directRes.json();
+      if (directData && (directData.status === 'success' || directData.success)) {
+        const item: GameRoomMediaItem = directData.item || {
+          id: directData.fileId || `media_${Date.now()}`,
+          fileId: directData.fileId || '',
+          cardId: input.cardId,
+          uploaderName: input.uploaderName || '',
+          title: input.title,
+          type: (input.type as any) || 'map',
+          targetScreen: (input.targetScreen as any) || 'table',
+          visibility: input.visibility || 'public',
+          url: directData.url || '',
+          downloadUrl: directData.downloadUrl || directData.url || '',
+          timestamp: new Date().toISOString(),
+        };
+        return { success: true, item };
+      }
+    } catch (_) {}
     return { success: false, error: err.message || 'Network error during upload' };
   }
 }
