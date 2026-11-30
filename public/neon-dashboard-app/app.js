@@ -31,7 +31,7 @@ let clubStateMap = loadClubStateMap();
 // Abbreviated days of the week: Sunday (Su), Monday (M), Tuesday (Tu), Wednesday (W), Thursday (Th), Friday (F), Saturday (Sa)
 const DOW_ABBR = ['Su', 'M', 'Tu', 'W', 'Th', 'F', 'Sa'];
 
-// Formats a date string (YYYY-MM-DD or MM/DD/YYYY) to prepend the abbreviated day of the week, e.g. "M, 2026-11-30"
+// Formats a date string (YYYY-MM-DD or MM/DD/YYYY) to prepend the abbreviated day of the week and format as MM-DD-YY, e.g. "M, 11-30-26"
 function formatChartDateWithDOW(dateStr) {
   if (!dateStr || typeof dateStr !== 'string') return dateStr || '';
   const clean = dateStr.trim();
@@ -51,7 +51,33 @@ function formatChartDateWithDOW(dateStr) {
 
   if (isNaN(d.getTime())) return dateStr;
   const dow = DOW_ABBR[d.getDay()];
-  return `${dow}, ${clean}`;
+  const mm = String(d.getMonth() + 1).padStart(2, '0');
+  const dd = String(d.getDate()).padStart(2, '0');
+  const yy = String(d.getFullYear()).slice(-2);
+  return `${dow}, ${mm}-${dd}-${yy}`;
+}
+
+// Formats a date string (YYYY-MM-DD or MM/DD/YYYY) to MM-DD-YY, e.g. "11-30-26"
+function formatDateToMMDDYY(dateStr) {
+  if (!dateStr || typeof dateStr !== 'string') return dateStr || '';
+  const clean = dateStr.trim();
+  if (/^\d{2}-\d{2}-\d{2}$/.test(clean)) return clean;
+
+  let d;
+  if (/^\d{4}-\d{2}-\d{2}$/.test(clean)) {
+    d = new Date(clean + 'T00:00:00');
+  } else if (/^\d{1,2}\/\d{1,2}\/\d{4}$/.test(clean)) {
+    const [m, day, y] = clean.split('/');
+    d = new Date(parseInt(y, 10), parseInt(m, 10) - 1, parseInt(day, 10));
+  } else {
+    d = new Date(clean);
+  }
+
+  if (isNaN(d.getTime())) return dateStr;
+  const mm = String(d.getMonth() + 1).padStart(2, '0');
+  const dd = String(d.getDate()).padStart(2, '0');
+  const yy = String(d.getFullYear()).slice(-2);
+  return `${mm}-${dd}-${yy}`;
 }
 
 function loadDowStateMap() {
@@ -1879,13 +1905,15 @@ function renderClubCheckinsChart() {
   // Render per-club 3-state metric cards
   renderClubCardsUI(sortedClubNames, clubWeeklyCounts, numWeeks);
 
-  // Format week labels with abbreviated day of week, e.g. "Week of M, 7/6"
+  // Format week labels with abbreviated day of week and MM-DD-YY, e.g. "Week of M, 07-06-26"
   const weekLabels = sortedWeekStarts.map(wStr => {
-    const parts = wStr.split('-');
     const d = new Date(wStr + 'T00:00:00');
     const dow = isNaN(d.getTime()) ? 'M' : DOW_ABBR[d.getDay()];
-    if (parts.length === 3) {
-      return `Week of ${dow}, ${parseInt(parts[1], 10)}/${parseInt(parts[2], 10)}`;
+    if (!isNaN(d.getTime())) {
+      const mm = String(d.getMonth() + 1).padStart(2, '0');
+      const dd = String(d.getDate()).padStart(2, '0');
+      const yy = String(d.getFullYear()).slice(-2);
+      return `Week of ${dow}, ${mm}-${dd}-${yy}`;
     }
     return `${dow}, ${wStr}`;
   });
@@ -2175,7 +2203,7 @@ function renderTableOnly() {
     const memberVal = a['Client Name'] ? `${a['Client Name']} (#${a['Client ID']})` : `Member #${a['Client ID']}`;
 
     tr.innerHTML = `
-      <td class="${dateClass}">${a['Activity Date']}${dateGlow}</td>
+      <td class="${dateClass}">${formatDateToMMDDYY(a['Activity Date'])}${dateGlow}</td>
       <td class="subject-cell" title="${a['Activity Subject']}">${a['Activity Subject']}</td>
       <td>${a['Activity Type']}</td>
       <td>${memberVal}</td>
@@ -2198,7 +2226,7 @@ window.viewActivityDetails = function(activityId) {
   if (!activity) return;
 
   modalSubject.textContent = activity['Activity Subject'] || 'Activity Details';
-  modalDate.textContent = activity['Activity Date'] || '-';
+  modalDate.textContent = formatDateToMMDDYY(activity['Activity Date']) || '-';
   modalId.textContent = activity['Activity ID'] || '-';
   modalType.textContent = activity['Activity Type'] || '-';
   modalMemberId.textContent = `Member #${activity['Client ID']}` || '-';
@@ -2231,7 +2259,7 @@ function exportToCsv() {
   filteredActivities.forEach(a => {
     const row = [
       `"${a['Activity ID']}"`,
-      `"${a['Activity Date']}"`,
+      `"${formatDateToMMDDYY(a['Activity Date'])}"`,
       `"${(a['Activity Subject'] || '').replace(/"/g, '""')}"`,
       `"${a['Activity Type']}"`,
       `"${a['Client ID']}"`,
