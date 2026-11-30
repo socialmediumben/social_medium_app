@@ -2258,6 +2258,28 @@ export async function resetCostumeContest(): Promise<boolean> {
 // ============================================================================
 // Game Room Media API (Google Drive & "Game_Room_Media" Google Sheets Tab)
 // ============================================================================
+// Game Room Media API (Google Drive "Game Room Media" & Sheets "Game_Room_Media")
+// ============================================================================
+
+const GAMEROOM_MEDIA_CACHE_KEY = 'sm_gameroom_custom_media_cache';
+
+function getCachedGameRoomMedia(): GameRoomMediaItem[] {
+  if (typeof window === 'undefined') return [];
+  try {
+    const raw = localStorage.getItem(GAMEROOM_MEDIA_CACHE_KEY);
+    const parsed = raw ? JSON.parse(raw) : [];
+    return Array.isArray(parsed) ? parsed : [];
+  } catch {
+    return [];
+  }
+}
+
+function saveCachedGameRoomMedia(items: GameRoomMediaItem[]) {
+  if (typeof window === 'undefined') return;
+  try {
+    localStorage.setItem(GAMEROOM_MEDIA_CACHE_KEY, JSON.stringify(items));
+  } catch {}
+}
 
 /**
  * Fetches Game Room custom media items from the cloud database.
@@ -2277,15 +2299,29 @@ export async function fetchGameRoomMedia(
     const qs = params.toString();
     const url = `${NEON_PROXY_URL}/api/gameroom-media${qs ? `?${qs}` : ''}`;
     const res = await fetch(url, { cache: 'no-store' });
-    if (!res.ok) return [];
+    if (!res.ok) return getCachedGameRoomMedia();
     const data = await res.json();
     if (data && Array.isArray(data.items)) {
-      return data.items;
+      const cached = getCachedGameRoomMedia();
+      const map = new Map<string, GameRoomMediaItem>();
+      cached.forEach((i) => {
+        const key = i.fileId || i.id || i.url;
+        if (key) map.set(key, i);
+      });
+      data.items.forEach((i: GameRoomMediaItem) => {
+        const key = i.fileId || i.id || i.url;
+        if (key) map.set(key, i);
+      });
+      const merged = Array.from(map.values()).sort(
+        (a, b) => new Date(b.timestamp).getTime() - new Date(a.timestamp).getTime()
+      );
+      saveCachedGameRoomMedia(merged);
+      return merged;
     }
-    return [];
+    return getCachedGameRoomMedia();
   } catch (err) {
     console.warn('[Game Room Media] fetch error:', err);
-    return [];
+    return getCachedGameRoomMedia();
   }
 }
 
@@ -2336,6 +2372,12 @@ export async function uploadGameRoomMedia(input: {
     }
 
     if (res.ok && data.success && data.item) {
+      const cached = getCachedGameRoomMedia();
+      const updated = [
+        data.item,
+        ...cached.filter((i) => i.id !== data.item.id && (!data.item.fileId || i.fileId !== data.item.fileId)),
+      ];
+      saveCachedGameRoomMedia(updated);
       return { success: true, item: data.item };
     }
 
@@ -2361,6 +2403,12 @@ export async function uploadGameRoomMedia(input: {
         downloadUrl: directData.downloadUrl || directData.url || '',
         timestamp: new Date().toISOString(),
       };
+      const cached = getCachedGameRoomMedia();
+      const updated = [
+        item,
+        ...cached.filter((i) => i.id !== item.id && (!item.fileId || i.fileId !== item.fileId)),
+      ];
+      saveCachedGameRoomMedia(updated);
       return { success: true, item };
     }
 
@@ -2387,6 +2435,12 @@ export async function uploadGameRoomMedia(input: {
           downloadUrl: directData.downloadUrl || directData.url || '',
           timestamp: new Date().toISOString(),
         };
+        const cached = getCachedGameRoomMedia();
+        const updated = [
+          item,
+          ...cached.filter((i) => i.id !== item.id && (!item.fileId || i.fileId !== item.fileId)),
+        ];
+        saveCachedGameRoomMedia(updated);
         return { success: true, item };
       }
     } catch (_) {}
