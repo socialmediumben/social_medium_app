@@ -28,6 +28,7 @@ export interface MemberProfile {
   buddyBucks?: number;      // Neon One Buddy Bucks in-app currency balance
   buddyCount?: number;      // Number of friends in Member's Buddy Bubble
   isBoardMember?: boolean;  // Neon One "Board Member" Custom Field 123 (Give/Get access)
+  isVolunteer?: boolean;    // Neon One "Volunteer" Custom Field (Volunteer Hours tracking access)
   hardCreditDonations?: number; // Total direct donations
   softCreditDonations?: number; // Total influenced/soft-credit donations
   volunteerHours?: number;      // Self-reported volunteer/service hours

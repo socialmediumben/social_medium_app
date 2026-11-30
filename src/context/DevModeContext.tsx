@@ -43,6 +43,8 @@ export interface DevModeContextType {
   setBrandLogo: (logo: string | null) => void;
   isBoardMemberPreviewEnabled: boolean;
   setIsBoardMemberPreviewEnabled: (enabled: boolean) => void;
+  isVolunteerPreviewEnabled: boolean;
+  setIsVolunteerPreviewEnabled: (enabled: boolean) => void;
 }
 
 const DevModeContext = createContext<DevModeContextType>({
@@ -70,6 +72,8 @@ const DevModeContext = createContext<DevModeContextType>({
   setBrandLogo: () => {},
   isBoardMemberPreviewEnabled: false,
   setIsBoardMemberPreviewEnabled: () => {},
+  isVolunteerPreviewEnabled: false,
+  setIsVolunteerPreviewEnabled: () => {},
 });
 
 export function DevModeProvider({ children }: { children: React.ReactNode }) {
@@ -115,6 +119,26 @@ export function DevModeProvider({ children }: { children: React.ReactNode }) {
           localStorage.setItem('sm_board_member_preview', 'true');
         } else {
           localStorage.removeItem('sm_board_member_preview');
+        }
+      } catch (_) {}
+    }
+  };
+
+  const [isVolunteerPreviewEnabled, setIsVolunteerPreviewEnabledState] = useState<boolean>(() => {
+    if (typeof window !== 'undefined') {
+      return localStorage.getItem('sm_volunteer_preview') === 'true';
+    }
+    return false;
+  });
+
+  const setIsVolunteerPreviewEnabled = (enabled: boolean) => {
+    setIsVolunteerPreviewEnabledState(enabled);
+    if (typeof window !== 'undefined') {
+      try {
+        if (enabled) {
+          localStorage.setItem('sm_volunteer_preview', 'true');
+        } else {
+          localStorage.removeItem('sm_volunteer_preview');
         }
       } catch (_) {}
     }
@@ -426,6 +450,8 @@ export function DevModeProvider({ children }: { children: React.ReactNode }) {
         setBrandLogo,
         isBoardMemberPreviewEnabled,
         setIsBoardMemberPreviewEnabled,
+        isVolunteerPreviewEnabled,
+        setIsVolunteerPreviewEnabled,
       }}
     >
       {children}

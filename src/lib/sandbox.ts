@@ -286,6 +286,7 @@ export const INITIAL_SANDBOX_MEMBER: MemberProfile = {
   levelReward: '50 Buddy Bucks + Laser Cutter badge',
   portalMedia: 'https://images.unsplash.com/photo-1581092160607-ee22621dd758?auto=format&fit=crop&w=1200&q=80',
   isBoardMember: true, // Gives access to explore the Give/Get philanthropic tab under Impact
+  isVolunteer: true, // Gives access to Volunteer hours tracking tab under Impact
   isSystemUser: false,
   isAppDeveloper: false,
   hardCreditDonations: 1250,

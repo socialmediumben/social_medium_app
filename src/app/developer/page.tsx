@@ -186,6 +186,8 @@ export default function DeveloperPage() {
     setBrandLogo,
     isBoardMemberPreviewEnabled,
     setIsBoardMemberPreviewEnabled,
+    isVolunteerPreviewEnabled,
+    setIsVolunteerPreviewEnabled,
   } = useDevMode();
 
   const [activeTab, setActiveTab] = useState<DevSubTab>('impersonate');
@@ -3401,10 +3403,31 @@ export default function DeveloperPage() {
                 </button>
               </div>
 
+              {/* Volunteer Preview Override */}
+              <div className="flex items-center justify-between p-3.5 rounded-2xl bg-stone-50 border border-stone-200">
+                <div>
+                  <span className="text-xs font-bold text-stone-800 block">Preview Impact as Volunteer</span>
+                  <span className="text-[11px] text-stone-500">
+                    Enables the Volunteer tab under Impact for testing hour logging tools.
+                  </span>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setIsVolunteerPreviewEnabled(!isVolunteerPreviewEnabled)}
+                  className={`w-12 h-6 flex items-center rounded-full p-1 cursor-pointer transition-colors ${
+                    isVolunteerPreviewEnabled ? 'bg-emerald-500 justify-end' : 'bg-stone-300 justify-start'
+                  }`}
+                >
+                  <span className="bg-white w-4 h-4 rounded-full shadow-md transform transition-transform" />
+                </button>
+              </div>
+
               <div className="text-[11px] text-stone-400 space-y-1">
                 <p>• Active User Board Status: <strong className={member?.isBoardMember ? "text-emerald-600" : "text-stone-600"}>{member?.isBoardMember ? "TRUE (Verified in Neon One)" : "FALSE"}</strong></p>
+                <p>• Active User Volunteer Status: <strong className={member?.isVolunteer ? "text-emerald-600" : "text-stone-600"}>{member?.isVolunteer ? "TRUE (Custom Field 'Volunteer')" : "FALSE"}</strong></p>
                 <p>• Live Volunteer Hours (Field 125): <strong className="text-amber-600">{member?.volunteerHours !== undefined ? `${member.volunteerHours.toFixed(1)} hrs` : '0.0 hrs'}</strong></p>
-                <p>• Preview Override: <strong className={isBoardMemberPreviewEnabled ? "text-emerald-600" : "text-stone-500"}>{isBoardMemberPreviewEnabled ? "ENABLED" : "DISABLED"}</strong></p>
+                <p>• Board Preview Override: <strong className={isBoardMemberPreviewEnabled ? "text-emerald-600" : "text-stone-500"}>{isBoardMemberPreviewEnabled ? "ENABLED" : "DISABLED"}</strong></p>
+                <p>• Volunteer Preview Override: <strong className={isVolunteerPreviewEnabled ? "text-emerald-600" : "text-stone-500"}>{isVolunteerPreviewEnabled ? "ENABLED" : "DISABLED"}</strong></p>
               </div>
             </div>
 

@@ -1,4 +1,4 @@
-export const APP_VERSION = '4.6.0';
+export const APP_VERSION = '4.7.0';
 
 export interface ChangelogRelease {
   version: string;
@@ -8,6 +8,19 @@ export interface ChangelogRelease {
 }
 
 export const CHANGELOG: ChangelogRelease[] = [
+  {
+    version: '4.7.0',
+    date: '2026-11-30',
+    title: 'Volunteer Hours Tracking Tab under Impact & Universal Service Logging',
+    changes: [
+      'Dedicated Volunteer Tab under Impact (/impact?tab=volunteer): Created a new Volunteer module under Community Impact for tracking volunteer hours, service shifts, and committee meetings.',
+      'Custom Field Access Control: The Volunteer tab is conditionally visible to members whose Neon One constituent profile has the custom field "Volunteer" marked as "True".',
+      'Unified Hour Tracking Tools: Moved all volunteer hour tracking tools (live meeting stopwatch, timesheet history, manual hour logger, and category selector) into the Volunteer tab for both volunteers and board members.',
+      'Automatic Neon One CRM Activity & Field Sync: Logging hours creates a completed Activity in Neon One and updates Custom Field 125 ("Volunteer Hours") in real-time.',
+      'Streamlined Board Give/Get: Updated the Board Member Give/Get dashboard to display total volunteer hours and contributed value while seamlessly linking to the dedicated Volunteer Tracker.',
+      'Developer Mode Preview Override: Added 1-click "Preview Impact as Volunteer" toggle in Developer Mode settings for easy testing.',
+    ],
+  },
   {
     version: '4.6.0',
     date: '2026-11-22',

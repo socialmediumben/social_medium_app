@@ -6,6 +6,7 @@ import Link from 'next/link';
 import {
   HeartHandshake,
   HandCoins,
+  Clock,
   ExternalLink,
   QrCode,
   Share2,
@@ -22,6 +23,7 @@ import {
 } from 'lucide-react';
 import { DigitalThermometer } from '@/components/impact/DigitalThermometer';
 import { GiveGetModule } from '@/components/impact/GiveGetModule';
+import { VolunteerModule } from '@/components/impact/VolunteerModule';
 import {
   fetchImpactCampaignSettings,
   fetchNeonCampaignDetail,
@@ -63,25 +65,41 @@ function ImpactContent() {
   const router = useRouter();
   const searchParams = useSearchParams();
   const { member } = useAuth();
-  const { isDevMode, isBoardMemberPreviewEnabled } = useDevMode();
+  const { isDevMode, isBoardMemberPreviewEnabled, isVolunteerPreviewEnabled } = useDevMode();
 
   const isBoardMember = !!(member?.isBoardMember || isBoardMemberPreviewEnabled || isDevMode);
-  const tabParam = searchParams.get('tab');
-  const [activeTab, setActiveTab] = useState<'campaign' | 'give-get'>(
-    tabParam === 'give-get' && isBoardMember ? 'give-get' : 'campaign'
+  const isVolunteer = !!(
+    member?.isVolunteer ||
+    isVolunteerPreviewEnabled ||
+    (isDevMode && isVolunteerPreviewEnabled)
   );
 
+  const tabParam = searchParams.get('tab');
+  const [activeTab, setActiveTab] = useState<'campaign' | 'give-get' | 'volunteer'>(() => {
+    if (tabParam === 'volunteer' && isVolunteer) return 'volunteer';
+    if (tabParam === 'give-get' && isBoardMember) return 'give-get';
+    return 'campaign';
+  });
+
   useEffect(() => {
-    if (tabParam === 'give-get' && isBoardMember) {
+    if (tabParam === 'volunteer' && isVolunteer) {
+      setActiveTab('volunteer');
+    } else if (tabParam === 'give-get' && isBoardMember) {
       setActiveTab('give-get');
     } else if (tabParam === 'campaign') {
       setActiveTab('campaign');
     }
-  }, [tabParam, isBoardMember]);
+  }, [tabParam, isBoardMember, isVolunteer]);
 
-  const handleTabChange = (tab: 'campaign' | 'give-get') => {
+  const handleTabChange = (tab: 'campaign' | 'give-get' | 'volunteer') => {
     setActiveTab(tab);
-    router.replace(tab === 'give-get' ? '/impact?tab=give-get' : '/impact');
+    if (tab === 'volunteer') {
+      router.replace('/impact?tab=volunteer');
+    } else if (tab === 'give-get') {
+      router.replace('/impact?tab=give-get');
+    } else {
+      router.replace('/impact');
+    }
   };
 
   const [settings, setSettings] = useState<ImpactCampaignSettings>(DEFAULT_IMPACT_SETTINGS);
@@ -186,13 +204,13 @@ function ImpactContent() {
 
   return (
     <div className="min-h-screen bg-stone-50/50 py-8 px-4 sm:px-6 max-w-5xl mx-auto space-y-8">
-      {/* Tab Switcher for Board Members */}
-      {isBoardMember && (
-        <div className="flex items-center justify-center p-1.5 bg-stone-200/70 backdrop-blur-xs rounded-2xl max-w-md mx-auto shadow-inner border border-stone-300/60">
+      {/* Tab Switcher for Volunteers & Board Members */}
+      {(isBoardMember || isVolunteer) && (
+        <div className="flex items-center justify-center p-1.5 bg-stone-200/70 backdrop-blur-xs rounded-2xl max-w-lg mx-auto shadow-inner border border-stone-300/60 gap-1">
           <button
             type="button"
             onClick={() => handleTabChange('campaign')}
-            className={`flex-1 flex items-center justify-center gap-2 py-2 px-4 rounded-xl text-xs sm:text-sm font-black transition-all cursor-pointer ${
+            className={`flex-1 flex items-center justify-center gap-1.5 py-2 px-3 sm:px-4 rounded-xl text-xs sm:text-sm font-black transition-all cursor-pointer ${
               activeTab === 'campaign'
                 ? 'bg-white text-orange-600 shadow-sm'
                 : 'text-stone-600 hover:text-stone-900'
@@ -201,24 +219,44 @@ function ImpactContent() {
             <HeartHandshake className="w-4 h-4" />
             <span>Community Impact</span>
           </button>
-          <button
-            type="button"
-            onClick={() => handleTabChange('give-get')}
-            className={`flex-1 flex items-center justify-center gap-2 py-2 px-4 rounded-xl text-xs sm:text-sm font-black transition-all cursor-pointer ${
-              activeTab === 'give-get'
-                ? 'bg-amber-600 text-white shadow-sm'
-                : 'text-stone-600 hover:text-stone-900'
-            }`}
-          >
-            <HandCoins className="w-4 h-4" />
-            <span>Give / Get (Board)</span>
-          </button>
+
+          {isVolunteer && (
+            <button
+              type="button"
+              onClick={() => handleTabChange('volunteer')}
+              className={`flex-1 flex items-center justify-center gap-1.5 py-2 px-3 sm:px-4 rounded-xl text-xs sm:text-sm font-black transition-all cursor-pointer ${
+                activeTab === 'volunteer'
+                  ? 'bg-amber-600 text-white shadow-sm'
+                  : 'text-stone-600 hover:text-stone-900'
+              }`}
+            >
+              <Clock className="w-4 h-4" />
+              <span>Volunteer</span>
+            </button>
+          )}
+
+          {isBoardMember && (
+            <button
+              type="button"
+              onClick={() => handleTabChange('give-get')}
+              className={`flex-1 flex items-center justify-center gap-1.5 py-2 px-3 sm:px-4 rounded-xl text-xs sm:text-sm font-black transition-all cursor-pointer ${
+                activeTab === 'give-get'
+                  ? 'bg-[#344ea2] text-white shadow-sm'
+                  : 'text-stone-600 hover:text-stone-900'
+              }`}
+            >
+              <HandCoins className="w-4 h-4" />
+              <span>Give / Get (Board)</span>
+            </button>
+          )}
         </div>
       )}
 
-      {/* Render Give / Get Sub-Module if Active */}
-      {activeTab === 'give-get' && isBoardMember ? (
-        <GiveGetModule />
+      {/* Render Sub-Module if Active */}
+      {activeTab === 'volunteer' && isVolunteer ? (
+        <VolunteerModule onSwitchTab={handleTabChange} />
+      ) : activeTab === 'give-get' && isBoardMember ? (
+        <GiveGetModule onSwitchTab={handleTabChange} />
       ) : (
         <div className="space-y-10">
           {/* 1. HERO HEADER */}

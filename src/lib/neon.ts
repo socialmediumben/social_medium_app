@@ -206,6 +206,7 @@ export async function fetchMemberProfileByAccountId(
     let customInterestsStr = '';
     let isAppDeveloper = false;
     let isBoardMember = false;
+    let isVolunteer = false;
     let parsedVolunteerHours: number | undefined = undefined;
     let parsedStoreBalance: number | undefined = undefined;
     let parsedXp: number | undefined = undefined;
@@ -384,6 +385,26 @@ export async function fetchMemberProfileByAccountId(
         }
       }
 
+      // Volunteer (Field Name: "Volunteer")
+      if (
+        fieldName === 'volunteer' ||
+        (fieldName.startsWith('volunteer') &&
+          !fieldName.includes('hour') &&
+          !fieldName.includes('session') &&
+          !fieldName.includes('orientation') &&
+          !fieldName.includes('recruit'))
+      ) {
+        if (Array.isArray(field.optionValues) && field.optionValues.length > 0) {
+          isVolunteer = field.optionValues.some((opt: any) => {
+            const val = (opt.name || opt.value || String(opt)).toUpperCase();
+            return val === 'TRUE' || val === 'YES' || val === '1';
+          });
+        } else if (field.value) {
+          const val = String(field.value).toUpperCase();
+          isVolunteer = val === 'TRUE' || val === 'YES' || val === '1';
+        }
+      }
+
       // Volunteer Hours (Field 125)
       if (
         fieldId === '125' ||
@@ -503,6 +524,13 @@ export async function fetchMemberProfileByAccountId(
       : undefined;
     const resolvedPronouns = rawGenderName || mappedGenderName || legacyPronouns || '';
 
+    if (typeof window !== 'undefined' && accountId) {
+      const localVol = localStorage.getItem(`sm_is_volunteer_${accountId}`);
+      if (localVol !== null) {
+        isVolunteer = localVol === 'true';
+      }
+    }
+
     const memberProfile: MemberProfile = {
       accountId: String(accountId),
       tapCard: foundTapCard,
@@ -524,6 +552,7 @@ export async function fetchMemberProfileByAccountId(
       isSystemUser,
       isAppDeveloper,
       isBoardMember,
+      isVolunteer,
       volunteerHours: parsedVolunteerHours,
       storeBalance: finalStoreBalance,
       xp: finalXp,
@@ -3609,10 +3638,10 @@ export async function saveBoardVolunteerSession(
       : DEFAULT_GIVE_GET_HOURLY_RATE;
     const creditValue = (session.hours * hourlyRate).toFixed(2);
 
-    const activitySubject = `Give/Get: ${session.category} (${session.hours} hrs)`;
+    const activitySubject = `Volunteer Service: ${session.category} (${session.hours} hrs)`;
     const notesLines = [
-      `Board Member Volunteer Service: ${session.category}`,
-      `Hours Logged: ${session.hours} hrs (Give/Get Credit: $${creditValue} @ $${hourlyRate}/hr)`,
+      `Volunteer Service: ${session.category}`,
+      `Hours Logged: ${session.hours} hrs (Value: $${creditValue} @ $${hourlyRate}/hr)`,
       `Date of Service: ${session.date}`,
       session.notes ? `Details / Notes: ${session.notes}` : null,
     ].filter(Boolean);
@@ -3693,6 +3722,10 @@ export async function deleteBoardVolunteerSession(
 
   return await fetchMemberGiveGetSummary(accountId);
 }
+
+// Aliases for general volunteer hour tracking (accessible to volunteers and board members)
+export const saveVolunteerSession = saveBoardVolunteerSession;
+export const deleteVolunteerSession = deleteBoardVolunteerSession;
 
 /**
  * Fetches the comprehensive Give/Get summary for a member:

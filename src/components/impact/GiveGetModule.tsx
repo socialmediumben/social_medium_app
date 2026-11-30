@@ -1,57 +1,43 @@
 'use client';
 
-import React, { useState, useEffect, useMemo, useRef } from 'react';
+import React, { useState, useEffect } from 'react';
 import Link from 'next/link';
 import {
   HandCoins,
   CreditCard,
   HeartHandshake,
   Clock,
-  Plus,
-  Play,
-  Square,
-  RotateCcw,
-  Trash2,
-  Calendar,
   CheckCircle2,
   AlertCircle,
-  ArrowRight,
   ShieldCheck,
   TrendingUp,
-  FileText,
-  DollarSign,
   Sparkles,
   ExternalLink,
-  ChevronDown,
   Info,
   RefreshCw,
+  ArrowRight,
 } from 'lucide-react';
 import { useAuth } from '@/context/AuthContext';
 import { useDevMode } from '@/context/DevModeContext';
 import {
   GiveGetSummary,
-  VolunteerSession,
   getGreetingName,
 } from '@/lib/types';
 import {
   fetchMemberGiveGetSummary,
-  saveBoardVolunteerSession,
-  deleteBoardVolunteerSession,
   DEFAULT_GIVE_GET_HOURLY_RATE,
-  getGiveGetServiceCategories,
-  getDefaultGiveGetServiceCategory,
 } from '@/lib/neon';
-import { GiveGetServiceCategory } from '@/lib/types';
 
-export function GiveGetModule() {
+interface GiveGetModuleProps {
+  onSwitchTab?: (tab: 'campaign' | 'give-get' | 'volunteer') => void;
+}
+
+export function GiveGetModule({ onSwitchTab }: GiveGetModuleProps) {
   const { member, isLoading: authLoading } = useAuth();
   const { isDevMode, isBoardMemberPreviewEnabled, setIsBoardMemberPreviewEnabled } = useDevMode();
 
   const accountId = member?.accountId || '';
   const isAuthorized = !!(member?.isBoardMember || isBoardMemberPreviewEnabled);
-
-  // Dynamic Service Categories
-  const [categories, setCategories] = useState<GiveGetServiceCategory[]>(() => getGiveGetServiceCategories());
 
   // Give/Get Data State
   const [summary, setSummary] = useState<GiveGetSummary | null>(null);
@@ -59,32 +45,6 @@ export function GiveGetModule() {
   const [isRefreshing, setIsRefreshing] = useState(false);
   const [actionSuccess, setActionSuccess] = useState<string | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
-
-  // Log Hours Modal State
-  const [isModalOpen, setIsModalOpen] = useState(false);
-  const [sessionDate, setSessionDate] = useState(() => new Date().toISOString().split('T')[0]);
-  const [sessionHours, setSessionHours] = useState('');
-  const [sessionCategory, setSessionCategory] = useState(() => getDefaultGiveGetServiceCategory());
-  const [sessionNotes, setSessionNotes] = useState('');
-  const [isSubmitting, setIsSubmitting] = useState(false);
-
-  // Live Stopwatch State
-  const [timerRunning, setTimerRunning] = useState(false);
-  const [timerSeconds, setTimerSeconds] = useState(0);
-  const timerRef = useRef<NodeJS.Timeout | null>(null);
-
-  // Sync categories if updated in Developer Mode
-  useEffect(() => {
-    const handleCategoriesUpdate = () => {
-      const updatedCats = getGiveGetServiceCategories();
-      setCategories(updatedCats);
-      setSessionCategory((prev) => {
-        return updatedCats.some((c) => c.label === prev) ? prev : getDefaultGiveGetServiceCategory(updatedCats);
-      });
-    };
-    window.addEventListener('sm_give_get_categories_updated', handleCategoriesUpdate);
-    return () => window.removeEventListener('sm_give_get_categories_updated', handleCategoriesUpdate);
-  }, []);
 
   // Load summary
   const loadSummary = async () => {
@@ -107,106 +67,25 @@ export function GiveGetModule() {
     loadSummary();
     const handleUpdate = () => loadSummary();
     window.addEventListener('sm_give_get_updated', handleUpdate);
-    return () => window.removeEventListener('sm_give_get_updated', handleUpdate);
-  }, [accountId]);
-
-  // Stopwatch effect
-  useEffect(() => {
-    if (timerRunning) {
-      timerRef.current = setInterval(() => {
-        setTimerSeconds((prev) => prev + 1);
-      }, 1000);
-    } else if (timerRef.current) {
-      clearInterval(timerRef.current);
-    }
+    window.addEventListener('sm_volunteer_hours_updated', handleUpdate);
     return () => {
-      if (timerRef.current) clearInterval(timerRef.current);
+      window.removeEventListener('sm_give_get_updated', handleUpdate);
+      window.removeEventListener('sm_volunteer_hours_updated', handleUpdate);
     };
-  }, [timerRunning]);
-
-  const handleStartTimer = () => setTimerRunning(true);
-  const handlePauseTimer = () => setTimerRunning(false);
-  const handleResetTimer = () => {
-    setTimerRunning(false);
-    setTimerSeconds(0);
-  };
-
-  const handleFinishTimer = () => {
-    setTimerRunning(false);
-    const hours = Math.round((timerSeconds / 3600) * 100) / 100;
-    setSessionHours(hours > 0 ? String(hours) : '0.25');
-    setIsModalOpen(true);
-  };
-
-  const formatTimerDisplay = (totalSec: number) => {
-    const hrs = Math.floor(totalSec / 3600);
-    const mins = Math.floor((totalSec % 3600) / 60);
-    const secs = totalSec % 60;
-    return `${hrs.toString().padStart(2, '0')}:${mins.toString().padStart(2, '0')}:${secs.toString().padStart(2, '0')}`;
-  };
-
-  // Submit session
-  const handleSubmitSession = async (e: React.FormEvent) => {
-    e.preventDefault();
-    const hoursNum = parseFloat(sessionHours);
-    if (isNaN(hoursNum) || hoursNum <= 0) {
-      setActionError('Please enter a valid number of hours (greater than 0).');
-      return;
-    }
-    if (!sessionDate) {
-      setActionError('Please choose a valid date.');
-      return;
-    }
-
-    setIsSubmitting(true);
-    setActionError(null);
-
-    try {
-      const newSession: VolunteerSession = {
-        id: `sess_${Date.now()}_${Math.random().toString(36).substring(2, 7)}`,
-        accountId,
-        date: sessionDate,
-        hours: Math.round(hoursNum * 100) / 100,
-        category: sessionCategory,
-        notes: sessionNotes.trim() || undefined,
-        createdAt: new Date().toISOString(),
-      };
-
-      const updated = await saveBoardVolunteerSession(newSession);
-      setSummary(updated);
-
-      // Reset form & stopwatch
-      setSessionHours('');
-      setSessionNotes('');
-      setTimerSeconds(0);
-      setIsModalOpen(false);
-
-      setActionSuccess(`Logged ${newSession.hours} hrs (${newSession.category}). +$${(newSession.hours * (updated.hourlyRate || DEFAULT_GIVE_GET_HOURLY_RATE)).toFixed(2)} added to Give/Get!`);
-      setTimeout(() => setActionSuccess(null), 5000);
-    } catch (err: any) {
-      setActionError(err.message || 'Failed to record volunteer hours.');
-    } finally {
-      setIsSubmitting(false);
-    }
-  };
-
-  // Delete session
-  const handleDeleteSession = async (sessionId: string) => {
-    if (!confirm('Are you sure you want to delete this service session entry?')) return;
-    try {
-      const updated = await deleteBoardVolunteerSession(accountId, sessionId);
-      setSummary(updated);
-      setActionSuccess('Service session removed.');
-      setTimeout(() => setActionSuccess(null), 4000);
-    } catch (err: any) {
-      setActionError('Failed to delete service session.');
-    }
-  };
+  }, [accountId]);
 
   // Refresh stats
   const handleRefresh = async () => {
     setIsRefreshing(true);
     await loadSummary();
+  };
+
+  const handleNavigateToVolunteer = () => {
+    if (onSwitchTab) {
+      onSwitchTab('volunteer');
+    } else {
+      window.location.href = '/impact?tab=volunteer';
+    }
   };
 
   // Guard: Not logged in
@@ -282,7 +161,6 @@ export function GiveGetModule() {
   const hourlyRate = summary?.hourlyRate || DEFAULT_GIVE_GET_HOURLY_RATE;
   const volunteerValue = summary?.volunteerValue || (volunteerHours * hourlyRate);
   const totalGiveGet = summary?.totalGiveGet || (hardCredit + softCredit + volunteerValue);
-  const sessions = summary?.sessions || [];
 
   return (
     <div className="max-w-5xl mx-auto space-y-6 pb-12">
@@ -322,11 +200,11 @@ export function GiveGetModule() {
             </button>
             <button
               type="button"
-              onClick={() => setIsModalOpen(true)}
+              onClick={handleNavigateToVolunteer}
               className="py-2.5 px-4 rounded-2xl bg-amber-400 hover:bg-amber-300 text-stone-900 font-extrabold text-xs transition-transform hover:scale-102 flex items-center gap-1.5 cursor-pointer shadow-md"
             >
-              <Plus className="w-4 h-4" />
-              <span>Log Hours</span>
+              <Clock className="w-4 h-4 text-stone-900" />
+              <span>Volunteer Tracker →</span>
             </button>
           </div>
         </div>
@@ -497,278 +375,20 @@ export function GiveGetModule() {
               </div>
               <div className="flex items-center gap-1 text-[10px] font-semibold text-emerald-700 bg-emerald-50 px-2 py-0.5 rounded-md border border-emerald-200 mt-1">
                 <CheckCircle2 className="w-3 h-3 text-emerald-600 shrink-0" />
-                <span>Live Synced to Member Portal</span>
+                <span>Live Synced from Volunteer Timesheet</span>
               </div>
             </div>
           </div>
           <button
             type="button"
-            onClick={() => setIsModalOpen(true)}
+            onClick={handleNavigateToVolunteer}
             className="w-full py-2.5 px-3 rounded-xl bg-amber-500 hover:bg-amber-600 text-white font-bold text-xs transition-colors flex items-center justify-center gap-1.5 cursor-pointer shadow-xs"
           >
-            <Plus className="w-3.5 h-3.5" />
-            <span>Log Service Session</span>
+            <span>Track & Log Hours in Volunteer Tab</span>
+            <ArrowRight className="w-3.5 h-3.5" />
           </button>
         </div>
       </div>
-
-      {/* 4. Live Shift Stopwatch & Quick Logger */}
-      <div className="p-5 sm:p-6 rounded-3xl bg-stone-900 text-white shadow-md flex flex-col md:flex-row md:items-center justify-between gap-6">
-        <div className="space-y-1.5">
-          <div className="flex items-center gap-2">
-            <span className="w-2.5 h-2.5 rounded-full bg-emerald-400 animate-pulse" />
-            <span className="text-xs font-bold text-emerald-400 uppercase tracking-wider">Live Meeting / Service Stopwatch</span>
-          </div>
-          <p className="text-sm text-stone-300">
-            Attending a board meeting, committee call, or volunteer shift? Start the timer to track your time in real-time.
-          </p>
-        </div>
-
-        <div className="flex flex-wrap items-center gap-3">
-          <div className="px-4 py-2.5 rounded-2xl bg-black/40 border border-white/10 font-mono text-2xl font-black text-amber-400 tracking-wider">
-            {formatTimerDisplay(timerSeconds)}
-          </div>
-
-          {!timerRunning ? (
-            <button
-              type="button"
-              onClick={handleStartTimer}
-              className="py-2.5 px-4 rounded-xl bg-emerald-500 hover:bg-emerald-600 text-white font-bold text-xs flex items-center gap-1.5 transition-colors cursor-pointer shadow-sm"
-            >
-              <Play className="w-3.5 h-3.5 fill-current" />
-              <span>{timerSeconds > 0 ? 'Resume' : 'Start Timer'}</span>
-            </button>
-          ) : (
-            <button
-              type="button"
-              onClick={handlePauseTimer}
-              className="py-2.5 px-4 rounded-xl bg-amber-500 hover:bg-amber-600 text-stone-950 font-bold text-xs flex items-center gap-1.5 transition-colors cursor-pointer shadow-sm"
-            >
-              <span>Pause</span>
-            </button>
-          )}
-
-          {timerSeconds > 0 && (
-            <>
-              <button
-                type="button"
-                onClick={handleFinishTimer}
-                className="py-2.5 px-4 rounded-xl bg-amber-400 hover:bg-amber-300 text-stone-950 font-extrabold text-xs flex items-center gap-1.5 transition-colors cursor-pointer shadow-sm"
-              >
-                <CheckCircle2 className="w-3.5 h-3.5" />
-                <span>Finish & Log</span>
-              </button>
-              <button
-                type="button"
-                onClick={handleResetTimer}
-                className="p-2.5 rounded-xl bg-white/10 hover:bg-white/20 text-stone-300 transition-colors cursor-pointer"
-                title="Reset stopwatch"
-              >
-                <RotateCcw className="w-3.5 h-3.5" />
-              </button>
-            </>
-          )}
-        </div>
-      </div>
-
-      {/* 5. Volunteer Service Timesheet History */}
-      <div className="p-6 rounded-3xl bg-white border border-stone-200 shadow-xs space-y-4">
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-stone-100 pb-3">
-          <div>
-            <h2 className="text-lg font-black text-stone-900 font-fredoka tracking-tight">
-              Service Hours Timesheet
-            </h2>
-            <p className="text-xs text-stone-500">
-              Showing {sessions.length} logged service sessions ({volunteerHours.toFixed(1)} total hours).
-            </p>
-          </div>
-          <button
-            type="button"
-            onClick={() => setIsModalOpen(true)}
-            className="py-2 px-3.5 rounded-xl border border-stone-200 hover:bg-stone-50 text-stone-700 font-bold text-xs transition-colors flex items-center gap-1.5 self-start cursor-pointer"
-          >
-            <Plus className="w-3.5 h-3.5 text-amber-500" />
-            <span>Add Session</span>
-          </button>
-        </div>
-
-        {sessions.length === 0 ? (
-          <div className="py-12 px-4 text-center space-y-2">
-            <Clock className="w-8 h-8 text-stone-300 mx-auto" />
-            <p className="text-xs font-semibold text-stone-600">No service sessions recorded yet</p>
-            <p className="text-[11px] text-stone-400">
-              Click &quot;Log Hours&quot; above to log your board service time.
-            </p>
-          </div>
-        ) : (
-          <div className="overflow-x-auto">
-            <table className="w-full text-left text-xs">
-              <thead>
-                <tr className="border-b border-stone-200 text-stone-400 font-black uppercase text-[10px] tracking-wider">
-                  <th className="py-2.5 px-3">Date</th>
-                  <th className="py-2.5 px-3">Category</th>
-                  <th className="py-2.5 px-3">Duration</th>
-                  <th className="py-2.5 px-3">Give/Get Value</th>
-                  <th className="py-2.5 px-3">Notes</th>
-                  <th className="py-2.5 px-3 text-right">Actions</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-stone-100 font-medium text-stone-700">
-                {sessions.map((sess) => (
-                  <tr key={sess.id} className="hover:bg-stone-50/70 transition-colors">
-                    <td className="py-3 px-3 whitespace-nowrap font-bold text-stone-900">
-                      {sess.date}
-                    </td>
-                    <td className="py-3 px-3 whitespace-nowrap">
-                      <div className="flex flex-col gap-1 items-start">
-                        <span className="px-2 py-0.5 rounded-lg bg-stone-100 border border-stone-200 text-stone-800 font-semibold text-[11px]">
-                          {sess.category}
-                        </span>
-                        {sess.activityId && (
-                          <span
-                            className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md bg-emerald-50 border border-emerald-200 text-emerald-700 text-[10px] font-semibold"
-                            title={`Recorded Activity #${sess.activityId}`}
-                          >
-                            <CheckCircle2 className="w-2.5 h-2.5 text-emerald-600" />
-                            Activity #{sess.activityId}
-                          </span>
-                        )}
-                      </div>
-                    </td>
-                    <td className="py-3 px-3 whitespace-nowrap font-bold text-stone-900">
-                      {sess.hours.toFixed(1)} hrs
-                    </td>
-                    <td className="py-3 px-3 whitespace-nowrap font-black text-amber-600">
-                      +${(sess.hours * hourlyRate).toFixed(2)}
-                    </td>
-                    <td className="py-3 px-3 max-w-xs truncate text-stone-500">
-                      {sess.notes || '—'}
-                    </td>
-                    <td className="py-3 px-3 text-right">
-                      <button
-                        type="button"
-                        onClick={() => handleDeleteSession(sess.id)}
-                        className="p-1 rounded-lg text-stone-400 hover:text-rose-600 hover:bg-rose-50 transition-colors cursor-pointer"
-                        title="Delete session"
-                      >
-                        <Trash2 className="w-3.5 h-3.5" />
-                      </button>
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        )}
-      </div>
-
-      {/* 6. LOG HOURS MODAL */}
-      {isModalOpen && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-sm">
-          <div className="relative w-full max-w-md bg-white rounded-3xl p-6 shadow-2xl border border-stone-200 space-y-4">
-            <div className="flex items-center justify-between border-b border-stone-100 pb-3">
-              <div className="flex items-center gap-2">
-                <div className="w-8 h-8 rounded-xl bg-amber-100 text-amber-700 flex items-center justify-center">
-                  <Clock className="w-4 h-4" />
-                </div>
-                <h3 className="text-lg font-bold text-stone-900 font-fredoka">Log Service Hours</h3>
-              </div>
-              <button
-                type="button"
-                onClick={() => setIsModalOpen(false)}
-                className="w-7 h-7 rounded-full bg-stone-100 text-stone-500 flex items-center justify-center hover:bg-stone-200 transition-colors cursor-pointer text-xs"
-              >
-                ✕
-              </button>
-            </div>
-
-            <form onSubmit={handleSubmitSession} className="space-y-4">
-              {/* Date */}
-              <div className="space-y-1">
-                <label className="text-xs font-bold text-stone-700 block">Date of Service</label>
-                <input
-                  type="date"
-                  value={sessionDate}
-                  onChange={(e) => setSessionDate(e.target.value)}
-                  required
-                  className="w-full px-3 py-2 rounded-xl bg-stone-50 border border-stone-200 text-xs font-medium focus:outline-hidden focus:ring-2 focus:ring-[#344ea2]"
-                />
-              </div>
-
-              {/* Hours */}
-              <div className="space-y-1">
-                <label className="text-xs font-bold text-stone-700 block">Hours Spent</label>
-                <div className="relative">
-                  <input
-                    type="number"
-                    step="0.1"
-                    min="0.1"
-                    max="24"
-                    placeholder="e.g. 2.5"
-                    value={sessionHours}
-                    onChange={(e) => setSessionHours(e.target.value)}
-                    required
-                    className="w-full pl-3 pr-12 py-2 rounded-xl bg-stone-50 border border-stone-200 text-xs font-medium focus:outline-hidden focus:ring-2 focus:ring-[#344ea2]"
-                  />
-                  <span className="absolute right-3 top-2 text-xs font-bold text-stone-400 pointer-events-none">
-                    hours
-                  </span>
-                </div>
-                {sessionHours && parseFloat(sessionHours) > 0 && (
-                  <p className="text-[11px] font-bold text-amber-600">
-                    Give/Get Credit: +${(parseFloat(sessionHours) * hourlyRate).toFixed(2)} (${hourlyRate}/hr)
-                  </p>
-                )}
-              </div>
-
-              {/* Category */}
-              <div className="space-y-1">
-                <label className="text-xs font-bold text-stone-700 block">Service Category</label>
-                <select
-                  value={sessionCategory}
-                  onChange={(e) => setSessionCategory(e.target.value)}
-                  className="w-full px-3 py-2 rounded-xl bg-stone-50 border border-stone-200 text-xs font-medium focus:outline-hidden focus:ring-2 focus:ring-[#344ea2]"
-                >
-                  {categories.map((cat) => (
-                    <option key={cat.id} value={cat.label}>
-                      {cat.icon || '📋'} {cat.label} {cat.isDefault ? '(Default)' : ''}
-                    </option>
-                  ))}
-                </select>
-              </div>
-
-              {/* Notes */}
-              <div className="space-y-1">
-                <label className="text-xs font-bold text-stone-700 block">Notes & Details (Optional)</label>
-                <textarea
-                  rows={3}
-                  placeholder="What did you work on? (e.g. Laser cutter exhaust repair, Q4 budget planning call)"
-                  value={sessionNotes}
-                  onChange={(e) => setSessionNotes(e.target.value)}
-                  className="w-full px-3 py-2 rounded-xl bg-stone-50 border border-stone-200 text-xs font-medium focus:outline-hidden focus:ring-2 focus:ring-[#344ea2] resize-none"
-                />
-              </div>
-
-              <div className="flex items-center justify-end gap-2 pt-2">
-                <button
-                  type="button"
-                  onClick={() => setIsModalOpen(false)}
-                  className="py-2.5 px-4 rounded-xl border border-stone-200 hover:bg-stone-50 text-stone-600 font-semibold text-xs transition-colors cursor-pointer"
-                >
-                  Cancel
-                </button>
-                <button
-                  type="submit"
-                  disabled={isSubmitting}
-                  className="py-2.5 px-5 rounded-xl bg-[#344ea2] hover:bg-[#2a3f85] text-white font-bold text-xs transition-colors cursor-pointer shadow-xs disabled:opacity-50"
-                >
-                  {isSubmitting ? 'Recording...' : 'Save Service Hours'}
-                </button>
-              </div>
-            </form>
-          </div>
-        </div>
-      )}
     </div>
   );
 }
