@@ -318,7 +318,7 @@ export default function GameRoomPage() {
       ...prev,
       pictureFrame: { online: true, currentScene: title },
     }));
-    const payload = { type: 'portrait', src, title };
+    const payload = { type: 'portrait', src, title, show_ornate_border: false };
     if (wsRef.current && wsRef.current.readyState === WebSocket.OPEN) {
       wsRef.current.send(JSON.stringify({ action: 'STOP_MIRROR', screen: 'frame' }));
       wsRef.current.send(JSON.stringify({ action: 'SET_DISPLAY', screen: 'frame', display: payload }));
@@ -402,6 +402,7 @@ export default function GameRoomPage() {
         type: 'portrait',
         title,
         src: directSrc,
+        show_ornate_border: false,
       };
     }
 
@@ -2506,10 +2507,10 @@ export default function GameRoomPage() {
               <div className="p-4 rounded-2xl bg-stone-50 border border-stone-200/80">
                 <div className="font-bold text-stone-900 text-sm mb-1 flex items-center gap-2">
                   <ImageIcon className="w-4 h-4 text-amber-500" />
-                  <span>Gilded Picture Frame Screen</span>
+                  <span>Picture Frame Screen</span>
                 </div>
                 <p className="text-stone-600 leading-relaxed">
-                  Antique-framed digital display for NPC portraits, monster art, animated creatures, and player handouts to immerse your group in the adventure.
+                  Digital portrait display for NPC portraits, monster art, animated creatures, and player handouts to immerse your group in the adventure.
                 </p>
               </div>
 
