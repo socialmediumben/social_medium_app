@@ -2476,6 +2476,17 @@ export async function fetchGameRoomPresets(
   if (cleanCard) query.set('cardId', cleanCard);
   if (isDev) query.set('dev', 'true');
 
+  let cachedList: GameRoomPreset[] = [];
+  if (typeof window !== 'undefined') {
+    try {
+      const cached = localStorage.getItem(GAMEROOM_PRESETS_CACHE_KEY);
+      if (cached) {
+        const parsed = JSON.parse(cached);
+        if (Array.isArray(parsed)) cachedList = parsed;
+      }
+    } catch (_) {}
+  }
+
   try {
     const res = await fetch(`${NEON_PROXY_URL}/api/gameroom-presets?${query.toString()}`, {
       cache: 'no-store',
@@ -2483,12 +2494,46 @@ export async function fetchGameRoomPresets(
     if (res.ok) {
       const data = await res.json();
       if (data.success && Array.isArray(data.presets)) {
+        // Merge server presets with existing cached presets so a server restart never erases user presets
+        const presetMap = new Map<string, GameRoomPreset>();
+        // Add server presets first
+        data.presets.forEach((p: GameRoomPreset) => {
+          if (p && p.id) presetMap.set(p.id, p);
+        });
+
+        // Add any cached presets that might not be on the server yet (e.g. cold restart)
+        const missingOnServer: GameRoomPreset[] = [];
+        cachedList.forEach((cachedItem) => {
+          if (cachedItem && cachedItem.id && !presetMap.has(cachedItem.id)) {
+            const isOwner = cleanCard && (cachedItem.cardId === cleanCard || (normalizeNfcTapCard(cachedItem.cardId || '') === cleanCard));
+            if (cachedItem.visibility === 'public' || isOwner || isDev) {
+              presetMap.set(cachedItem.id, cachedItem);
+              if (isOwner || isDev) {
+                missingOnServer.push(cachedItem);
+              }
+            }
+          }
+        });
+
+        const merged = Array.from(presetMap.values());
         if (typeof window !== 'undefined') {
           try {
-            localStorage.setItem(GAMEROOM_PRESETS_CACHE_KEY, JSON.stringify(data.presets));
+            localStorage.setItem(GAMEROOM_PRESETS_CACHE_KEY, JSON.stringify(merged));
           } catch (_) {}
         }
-        return data.presets;
+
+        // Re-sync missing local presets to backend in background
+        if (missingOnServer.length > 0) {
+          missingOnServer.forEach((presetToSync) => {
+            fetch(`${NEON_PROXY_URL}/api/gameroom-presets`, {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify(presetToSync),
+            }).catch(() => {});
+          });
+        }
+
+        return merged;
       }
     }
   } catch (err) {
@@ -2496,17 +2541,7 @@ export async function fetchGameRoomPresets(
   }
 
   // Fallback to local storage cache if network is unavailable
-  if (typeof window !== 'undefined') {
-    try {
-      const cached = localStorage.getItem(GAMEROOM_PRESETS_CACHE_KEY);
-      if (cached) {
-        const parsed = JSON.parse(cached);
-        if (Array.isArray(parsed)) return parsed;
-      }
-    } catch (_) {}
-  }
-
-  return [];
+  return cachedList;
 }
 
 export async function saveGameRoomPreset(
@@ -2532,6 +2567,39 @@ export async function saveGameRoomPreset(
         } catch (_) {}
       }
       return { success: true, preset: data.preset };
+    }
+
+    // Even if server reported an error, save locally as fallback so user doesn't lose work
+    if (typeof window !== 'undefined') {
+      try {
+        const fallbackPreset: GameRoomPreset = {
+          id: preset.id || `preset_${Date.now()}`,
+          name: preset.name || 'Custom Preset',
+          description: preset.description || '',
+          lightingName: preset.lightingName || 'Custom Glow',
+          lightingHex: preset.lightingHex || '#f59e0b',
+          brightness: preset.brightness || 80,
+          windowMedia: preset.windowMedia || '',
+          windowMediaUrl: preset.windowMediaUrl || '',
+          frameMedia: preset.frameMedia || '',
+          frameMediaUrl: preset.frameMediaUrl || '',
+          tableMedia: preset.tableMedia || '',
+          tableMediaUrl: preset.tableMediaUrl || '',
+          tag: preset.tag || 'Custom',
+          cardId: preset.cardId || '',
+          uploaderName: preset.uploaderName || 'Member',
+          visibility: preset.visibility || 'public',
+          isCustom: true,
+          createdAt: preset.createdAt || new Date().toISOString(),
+        };
+        const cached = localStorage.getItem(GAMEROOM_PRESETS_CACHE_KEY);
+        const list: GameRoomPreset[] = cached ? JSON.parse(cached) : [];
+        const idx = list.findIndex((p) => p.id === fallbackPreset.id);
+        if (idx >= 0) list[idx] = fallbackPreset;
+        else list.unshift(fallbackPreset);
+        localStorage.setItem(GAMEROOM_PRESETS_CACHE_KEY, JSON.stringify(list));
+        return { success: true, preset: fallbackPreset };
+      } catch (_) {}
     }
     return { success: false, error: data.error || 'Failed to save preset' };
   } catch (err: any) {
