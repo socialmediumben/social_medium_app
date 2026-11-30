@@ -28,6 +28,32 @@ let dowStateMap = loadDowStateMap();
 let staffStateMap = loadStaffStateMap();
 let clubStateMap = loadClubStateMap();
 
+// Abbreviated days of the week: Sunday (Su), Monday (M), Tuesday (Tu), Wednesday (W), Thursday (Th), Friday (F), Saturday (Sa)
+const DOW_ABBR = ['Su', 'M', 'Tu', 'W', 'Th', 'F', 'Sa'];
+
+// Formats a date string (YYYY-MM-DD or MM/DD/YYYY) to prepend the abbreviated day of the week, e.g. "M, 2026-11-30"
+function formatChartDateWithDOW(dateStr) {
+  if (!dateStr || typeof dateStr !== 'string') return dateStr || '';
+  const clean = dateStr.trim();
+  for (const d of DOW_ABBR) {
+    if (clean.startsWith(`${d}, `) || clean.startsWith(`${d} `)) return clean;
+  }
+
+  let d;
+  if (/^\d{4}-\d{2}-\d{2}$/.test(clean)) {
+    d = new Date(clean + 'T00:00:00');
+  } else if (/^\d{1,2}\/\d{1,2}\/\d{4}$/.test(clean)) {
+    const [m, day, y] = clean.split('/');
+    d = new Date(parseInt(y, 10), parseInt(m, 10) - 1, parseInt(day, 10));
+  } else {
+    d = new Date(clean);
+  }
+
+  if (isNaN(d.getTime())) return dateStr;
+  const dow = DOW_ABBR[d.getDay()];
+  return `${dow}, ${clean}`;
+}
+
 function loadDowStateMap() {
   const saved = localStorage.getItem('neon_dow_states');
   const defaults = { Mon: 'full', Tue: 'full', Wed: 'full', Thu: 'full', Fri: 'full', Sat: 'full', Sun: 'full' };
@@ -478,8 +504,12 @@ async function loadData() {
     }
 
     const data = await res.json();
-    activities = data.searchResults || [];
-    console.log(`📊 [Data] Received ${activities.length} activities from server.`);
+    // Exclude Store Self-Checkout activities from all dashboard reports and metrics
+    activities = (data.searchResults || []).filter(a => {
+      const subj = (a['Activity Subject'] || '').trim().toLowerCase();
+      return !subj.startsWith('store self-checkout') && !subj.includes('store self-checkout');
+    });
+    console.log(`📊 [Data] Received ${activities.length} activities from server (Store Self-Checkout excluded).`);
     
     // Sort default descending by date
     activities.sort((a, b) => new Date(b['Activity Date']) - new Date(a['Activity Date']));
@@ -1219,7 +1249,7 @@ async function loadEventsChart() {
                 const ev = events[item.dataIndex];
                 return [
                   `Registrants: ${ev['Registrants']}`,
-                  `Date: ${ev['Event Date']}`,
+                  `Date: ${formatChartDateWithDOW(ev['Event Date'])}`,
                   ev['Category'] ? `Category: ${ev['Category']}` : ''
                 ].filter(Boolean);
               }
@@ -1318,7 +1348,7 @@ function renderCheckinsChart() {
   checkinsChartInstance = new Chart(ctx, {
     type: 'line',
     data: {
-      labels: sortedDates,
+      labels: sortedDates.map(d => formatChartDateWithDOW(d)),
       datasets: [
         {
           label: 'Check-Ins',
@@ -1545,7 +1575,10 @@ function renderStaffChart() {
   const after = document.getElementById('staffAfter').value;
   const before = document.getElementById('staffBefore').value;
 
-  let data = [...activities];
+  let data = [...activities].filter(a => {
+    const subj = (a['Activity Subject'] || '').trim().toLowerCase();
+    return !subj.startsWith('store self-checkout') && !subj.includes('store self-checkout');
+  });
   if (after) data = data.filter(a => a['Activity Date'] >= after);
   if (before) data = data.filter(a => a['Activity Date'] <= before);
 
@@ -1705,7 +1738,7 @@ function renderStaffChart() {
   staffChartInstance = new Chart(ctx, {
     type: 'line',
     data: {
-      labels: timelineDates,
+      labels: timelineDates.map(d => formatChartDateWithDOW(d)),
       datasets
     },
     options: {
@@ -1846,13 +1879,15 @@ function renderClubCheckinsChart() {
   // Render per-club 3-state metric cards
   renderClubCardsUI(sortedClubNames, clubWeeklyCounts, numWeeks);
 
-  // Format week labels as "Week of M/D"
+  // Format week labels with abbreviated day of week, e.g. "Week of M, 7/6"
   const weekLabels = sortedWeekStarts.map(wStr => {
     const parts = wStr.split('-');
+    const d = new Date(wStr + 'T00:00:00');
+    const dow = isNaN(d.getTime()) ? 'M' : DOW_ABBR[d.getDay()];
     if (parts.length === 3) {
-      return `Week of ${parseInt(parts[1], 10)}/${parseInt(parts[2], 10)}`;
+      return `Week of ${dow}, ${parseInt(parts[1], 10)}/${parseInt(parts[2], 10)}`;
     }
-    return wStr;
+    return `${dow}, ${wStr}`;
   });
 
   const palette = [
@@ -2017,6 +2052,11 @@ function filterAndRenderTable() {
   filteredActivities = activities.filter(a => {
     const subjectLower = (a['Activity Subject'] || '').toLowerCase();
     const typeLower = (a['Activity Type'] || '').toLowerCase();
+
+    // Always exclude Store Self-Checkout from activities report
+    if (subjectLower.startsWith('store self-checkout') || subjectLower.includes('store self-checkout')) {
+      return false;
+    }
 
     // Typed exclusion phrase check (e.g. "check-in")
     if (excludeVal && (subjectLower.includes(excludeVal) || typeLower.includes(excludeVal))) {
@@ -2335,7 +2375,7 @@ function renderTimelineChart() {
   timelineChart = new Chart(ctx, {
     type: 'line',
     data: {
-      labels: sortedDates,
+      labels: sortedDates.map(d => formatChartDateWithDOW(d)),
       datasets: [{
         label: 'Activities Logged',
         data: dataset,
