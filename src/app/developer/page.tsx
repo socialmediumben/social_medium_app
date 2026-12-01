@@ -1015,7 +1015,9 @@ export default function DeveloperPage() {
                   finalSettings = {
                     ...settings,
                     raisedAmount: Number(detail.statistics?.grandTotal ?? detail.statistics?.donationAmount ?? settings.raisedAmount),
+                    pledgedAmount: Number(detail.statistics?.pledgeAmount ?? settings.pledgedAmount ?? 0),
                     donorCount: Number(detail.statistics?.donationCount ?? settings.donorCount ?? 0),
+                    pledgeCount: Number(detail.statistics?.pledgeCount ?? settings.pledgeCount ?? 0),
                     goalAmount: (typeof detail.goal === 'number' && detail.goal > 0) ? detail.goal : settings.goalAmount,
                   };
                 }
@@ -1044,17 +1046,21 @@ export default function DeveloperPage() {
     try {
       const detail = await fetchNeonCampaignDetail(campaignId);
       if (detail) {
+        const raised = detail.statistics?.grandTotal || detail.statistics?.donationAmount || 0;
+        const pledged = detail.statistics?.pledgeAmount || 0;
         setImpactSettings((prev) => ({
           ...prev,
           campaignId: detail.id,
           campaignName: detail.name,
           goalAmount: (typeof detail.goal === 'number' && detail.goal > 0) ? detail.goal : prev.goalAmount,
-          raisedAmount: detail.statistics?.grandTotal || detail.statistics?.donationAmount || 0,
+          raisedAmount: raised,
+          pledgedAmount: pledged,
           donorCount: detail.statistics?.donationCount || 0,
+          pledgeCount: detail.statistics?.pledgeCount || 0,
           donationFormUrl: detail.donationFormUrl || prev.donationFormUrl,
         }));
         setImpactNotice({
-          message: `Loaded details for "${detail.name}" (Goal: $${(detail.goal ?? 0).toLocaleString()}, Raised: $${(detail.statistics?.grandTotal || 0).toLocaleString()})`,
+          message: `Loaded details for "${detail.name}" (Goal: $${(detail.goal ?? 0).toLocaleString()}, Raised: $${raised.toLocaleString()}${pledged > 0 ? ` + $${pledged.toLocaleString()} pledged` : ''})`,
           type: 'success',
         });
       } else {
@@ -3007,7 +3013,7 @@ export default function DeveloperPage() {
                   </div>
                 </div>
 
-                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                   <div>
                     <label className="block text-xs font-bold text-stone-700 mb-1">
                       Target Goal ($):
@@ -3026,7 +3032,7 @@ export default function DeveloperPage() {
 
                   <div>
                     <label className="block text-xs font-bold text-stone-700 mb-1">
-                      Amount Raised ($):
+                      Donations Received ($):
                     </label>
                     <input
                       type="number"
@@ -3042,7 +3048,23 @@ export default function DeveloperPage() {
 
                   <div>
                     <label className="block text-xs font-bold text-stone-700 mb-1">
-                      Donor Count:
+                      Pledged Amount ($):
+                    </label>
+                    <input
+                      type="number"
+                      min="0"
+                      step="25"
+                      value={impactSettings.pledgedAmount || 0}
+                      onChange={(e) =>
+                        setImpactSettings((prev) => ({ ...prev, pledgedAmount: Math.max(0, Number(e.target.value) || 0) }))
+                      }
+                      className="w-full px-3.5 py-2 rounded-xl border border-stone-200 text-stone-900 font-mono text-sm font-bold focus:outline-none focus:ring-2 focus:ring-amber-500"
+                    />
+                  </div>
+
+                  <div>
+                    <label className="block text-xs font-bold text-stone-700 mb-1">
+                      Donor Count (Gifts):
                     </label>
                     <input
                       type="number"
@@ -3232,7 +3254,9 @@ export default function DeveloperPage() {
                 <DigitalThermometer
                   goal={impactSettings.goalAmount}
                   raised={impactSettings.raisedAmount}
+                  pledged={impactSettings.pledgedAmount || 0}
                   donorCount={impactSettings.donorCount}
+                  pledgeCount={impactSettings.pledgeCount || 0}
                   primaryColor={impactSettings.primaryColor || '#f16622'}
                 />
               </div>

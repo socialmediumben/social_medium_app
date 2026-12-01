@@ -1298,7 +1298,9 @@ export const DEFAULT_IMPACT_SETTINGS: ImpactCampaignSettings = {
   campaignName: 'Giving Tuesday 2026',
   goalAmount: 5000,
   raisedAmount: 0,
+  pledgedAmount: 0,
   donorCount: 0,
+  pledgeCount: 0,
   donationFormUrl: 'https://socialmedium.app.neoncrm.com/donation.jsp?campaign=2&',
   headline: 'Help Us Grow Social Medium Makerspace!',
   description:

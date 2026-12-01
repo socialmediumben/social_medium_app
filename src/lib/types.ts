@@ -303,7 +303,9 @@ export interface ImpactCampaignSettings {
   campaignName: string;
   goalAmount: number;
   raisedAmount: number;
+  pledgedAmount?: number;
   donorCount?: number;
+  pledgeCount?: number;
   donationFormUrl: string;
   headline?: string;
   description?: string;

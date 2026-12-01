@@ -115,8 +115,10 @@ function ImpactContent() {
       try {
         const current = await fetchImpactCampaignSettings();
         let liveRaised = current.raisedAmount;
+        let livePledged = current.pledgedAmount || 0;
         let liveGoal = current.goalAmount;
         let liveDonors = current.donorCount || 0;
+        let livePledgeCount = current.pledgeCount || 0;
         let liveFormUrl = current.donationFormUrl;
 
         // If configured to use live stats from campaign
@@ -129,8 +131,16 @@ function ImpactContent() {
               liveRaised = detail.statistics.donationAmount;
             }
 
+            if (typeof detail.statistics?.pledgeAmount === 'number') {
+              livePledged = detail.statistics.pledgeAmount;
+            }
+
             if (typeof detail.statistics?.donationCount === 'number') {
               liveDonors = detail.statistics.donationCount;
+            }
+
+            if (typeof detail.statistics?.pledgeCount === 'number') {
+              livePledgeCount = detail.statistics.pledgeCount;
             }
 
             if (typeof detail.goal === 'number' && detail.goal > 0) {
@@ -148,7 +158,9 @@ function ImpactContent() {
             ...current,
             goalAmount: liveGoal,
             raisedAmount: liveRaised,
+            pledgedAmount: livePledged,
             donorCount: liveDonors,
+            pledgeCount: livePledgeCount,
             donationFormUrl: liveFormUrl || current.donationFormUrl,
           });
         }
@@ -292,7 +304,9 @@ function ImpactContent() {
           <DigitalThermometer
             goal={settings.goalAmount}
             raised={settings.raisedAmount}
+            pledged={settings.pledgedAmount || 0}
             donorCount={settings.donorCount}
+            pledgeCount={settings.pledgeCount || 0}
             primaryColor={settings.thermometerColor || '#f16622'}
           />
 
