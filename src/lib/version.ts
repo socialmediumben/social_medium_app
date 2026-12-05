@@ -1,4 +1,4 @@
-export const APP_VERSION = '5.6.0';
+export const APP_VERSION = '5.7.0';
 
 export interface ChangelogRelease {
   version: string;
@@ -8,6 +8,17 @@ export interface ChangelogRelease {
 }
 
 export const CHANGELOG: ChangelogRelease[] = [
+  {
+    version: '5.7.0',
+    date: '2026-12-05',
+    title: 'Unified "Interests & Events" Outreach Report with Live Neon Event Sign-Ups',
+    changes: [
+      'Unified Outreach Audience Builder (/staff?tab=outreach): Merged Neon Event Sign-Ups and Combined Interests into a single deduplicated "Interests & Events Report" so staff can target people by Neon Event registrations, self/staff Interests, or both at once without accidentally double-texting anyone.',
+      'Live Neon Event Registrations & Attendance Filter: Loads all Neon One events on demand and fetches per-event registrations (excluding canceled/refunded registrations), supporting multi-event selection (Any OR / All AND) plus All Sign-Ups, Attended Only, and Not Marked Attended filters.',
+      'Flexible Union & Overlap Modes: When both Events and Interests are selected, toggle between "Event OR Interest" (broad deduplicated audience) and "Event AND Interest" (narrowed overlap).',
+      'Event Match Badges & {Events} Mail-Merge Tag: Rows highlight matched events with (Attended) / (Signed Up) pills alongside matched interest pills, quick-pick recent events appear on the empty state, and templates now support {Events} in addition to {Interests}.',
+    ],
+  },
   {
     version: '5.6.0',
     date: '2026-12-05',

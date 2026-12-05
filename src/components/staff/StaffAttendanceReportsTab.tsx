@@ -48,6 +48,7 @@ import {
   Eye,
   EyeOff,
   Tag,
+  Ticket,
 } from 'lucide-react';
 import {
   MemberProfile,
@@ -60,6 +61,8 @@ import {
   RetentionMessageTemplate,
   SpecialInterestOption,
   SecretBubbleConnection,
+  OutreachEventOption,
+  OutreachEventRegistrationsBucket,
 } from '@/lib/types';
 import { SecretBubbleModal } from './SecretBubbleModal';
 import {
@@ -70,6 +73,8 @@ import {
   saveStaffRetentionTemplates,
   resetStaffRetentionTemplates,
   addSpecialInterestOption,
+  fetchOutreachEvents,
+  fetchOutreachEventRegistrations,
   NEON_INTEREST_OPTIONS,
 } from '@/lib/neon';
 
@@ -253,6 +258,7 @@ const MERGE_TAGS = [
   { tag: '{LastCheckIn}', desc: 'Last club or makerspace visit' },
   { tag: '{LastDate}', desc: 'Date of last check-in (MM-DD-YY)' },
   { tag: '{Interests}', desc: "Member's Neon interests" },
+  { tag: '{Events}', desc: 'Matched Neon event(s) in Outreach Reports' },
 ];
 
 const FUNNEL_STAGE_OPTIONS: Array<{ value: FunnelStage; label: string }> = [
@@ -292,7 +298,8 @@ function fillTemplate(
   templateBody: string,
   p: RetentionParticipant,
   staffFirstName: string,
-  matchedInterestsOverride?: string[]
+  matchedInterestsOverride?: string[],
+  matchedEventsOverride?: string[]
 ): string {
   const firstName = (p.preferredName || p.firstName || p.name.split(' ')[0] || 'friend').trim();
   const lastCheckIn = p.lastCheckInSubject
@@ -305,15 +312,24 @@ function fillTemplate(
       : p.specialInterests && p.specialInterests.length > 0
       ? p.specialInterests
       : p.interests || [];
+  const eventsLabel =
+    matchedEventsOverride && matchedEventsOverride.length > 0
+      ? matchedEventsOverride.slice(0, 2).join(' & ')
+      : lastCheckIn;
   const interests =
-    combinedInterests.length > 0 ? combinedInterests.slice(0, 3).join(', ') : 'making cool stuff';
+    combinedInterests.length > 0
+      ? combinedInterests.slice(0, 3).join(', ')
+      : matchedEventsOverride && matchedEventsOverride.length > 0
+      ? matchedEventsOverride.slice(0, 2).join(' & ')
+      : 'making cool stuff';
 
   return templateBody
     .replace(/\{FirstName\}/g, firstName)
     .replace(/\{StaffName\}/g, staffFirstName || 'the team')
     .replace(/\{LastCheckIn\}/g, lastCheckIn)
     .replace(/\{LastDate\}/g, lastDate)
-    .replace(/\{Interests\}/g, interests);
+    .replace(/\{Interests\}/g, interests)
+    .replace(/\{Events\}/g, eventsLabel);
 }
 
 function getDefaultTemplateForParticipant(
@@ -394,6 +410,19 @@ export function StaffAttendanceReportsTab({
   const [excludeNopeInOutreach, setExcludeNopeInOutreach] = useState<boolean>(true);
   const [isInterestDropdownOpen, setIsInterestDropdownOpen] = useState<boolean>(false);
   const [interestDropdownSearch, setInterestDropdownSearch] = useState<string>('');
+  // Unified Outreach Events Targeting State
+  const [outreachEvents, setOutreachEvents] = useState<OutreachEventOption[]>([]);
+  const [isLoadingOutreachEvents, setIsLoadingOutreachEvents] = useState<boolean>(false);
+  const [selectedOutreachEventIds, setSelectedOutreachEventIds] = useState<string[]>([]);
+  const [eventMatchMode, setEventMatchMode] = useState<InterestMatchMode>('any');
+  const [eventAttendanceFilter, setEventAttendanceFilter] = useState<'all' | 'attended' | 'not_attended'>('all');
+  const [outreachCombineMode, setOutreachCombineMode] = useState<'union' | 'intersection'>('union');
+  const [isEventDropdownOpen, setIsEventDropdownOpen] = useState<boolean>(false);
+  const [eventDropdownSearch, setEventDropdownSearch] = useState<string>('');
+  const [eventRegistrationsById, setEventRegistrationsById] = useState<
+    Record<string, OutreachEventRegistrationsBucket>
+  >({});
+  const [isLoadingEventRegistrations, setIsLoadingEventRegistrations] = useState<boolean>(false);
   const [verifiedFilter, setVerifiedFilter] = useState<VerifiedFilter>(
     isContactsMode || isOutreachMode ? 'All' : 'Known'
   );
@@ -650,6 +679,93 @@ export function StaffAttendanceReportsTab({
     loadReports(false);
   }, [loadReports]);
 
+  // Load Neon One events list when in Outreach Reports mode
+  const loadOutreachEventsList = useCallback(
+    async (forceRefresh = false) => {
+      if (!isOutreachMode) return;
+      setIsLoadingOutreachEvents(true);
+      try {
+        const res = await fetchOutreachEvents(forceRefresh);
+        if (res.success) {
+          setOutreachEvents(res.events || []);
+        }
+      } finally {
+        setIsLoadingOutreachEvents(false);
+      }
+    },
+    [isOutreachMode]
+  );
+
+  useEffect(() => {
+    if (isOutreachMode) {
+      loadOutreachEventsList(false);
+    }
+  }, [isOutreachMode, loadOutreachEventsList]);
+
+  // Lazily fetch registrations for any newly-selected Neon event IDs
+  useEffect(() => {
+    if (!isOutreachMode || selectedOutreachEventIds.length === 0) return;
+    const missing = selectedOutreachEventIds.filter((id) => !eventRegistrationsById[id]);
+    if (missing.length === 0) return;
+
+    let active = true;
+    setIsLoadingEventRegistrations(true);
+    fetchOutreachEventRegistrations(missing, false)
+      .then((res) => {
+        if (!active) return;
+        if (res.success && res.events) {
+          setEventRegistrationsById((prev) => ({ ...prev, ...res.events }));
+        } else if (res.error) {
+          showToast('error', res.error);
+        }
+      })
+      .finally(() => {
+        if (active) setIsLoadingEventRegistrations(false);
+      });
+
+    return () => {
+      active = false;
+    };
+  }, [isOutreachMode, selectedOutreachEventIds, eventRegistrationsById, showToast]);
+
+  const outreachEventsById = useMemo(() => {
+    const map = new Map<string, OutreachEventOption>();
+    for (const ev of outreachEvents) {
+      map.set(ev.id, ev);
+    }
+    return map;
+  }, [outreachEvents]);
+
+  const filteredDropdownEvents = useMemo(() => {
+    const q = eventDropdownSearch.trim().toLowerCase();
+    if (!q) return outreachEvents;
+    return outreachEvents.filter((ev) =>
+      `${ev.name} ${ev.startDateFormatted} ${ev.category || ''} ${ev.id}`.toLowerCase().includes(q)
+    );
+  }, [outreachEvents, eventDropdownSearch]);
+
+  const getMatchedEventsForAccount = useCallback(
+    (accountId: string): Array<{ eventId: string; eventName: string; attended: boolean }> => {
+      if (selectedOutreachEventIds.length === 0) return [];
+      const matches: Array<{ eventId: string; eventName: string; attended: boolean }> = [];
+      for (const evId of selectedOutreachEventIds) {
+        const bucket = eventRegistrationsById[evId];
+        if (!bucket) continue;
+        const reg = bucket.registrants.find((r) => r.accountId === accountId);
+        if (!reg) continue;
+        if (eventAttendanceFilter === 'attended' && !reg.attended) continue;
+        if (eventAttendanceFilter === 'not_attended' && reg.attended) continue;
+        matches.push({
+          eventId: evId,
+          eventName: outreachEventsById.get(evId)?.name || `Event #${evId}`,
+          attended: reg.attended,
+        });
+      }
+      return matches;
+    },
+    [selectedOutreachEventIds, eventRegistrationsById, eventAttendanceFilter, outreachEventsById]
+  );
+
   // Reset pagination whenever filters/search/sort change
   useEffect(() => {
     setCurrentPage(1);
@@ -665,6 +781,10 @@ export function StaffAttendanceReportsTab({
     contactsStatusFilter,
     selectedOutreachInterests,
     interestMatchMode,
+    selectedOutreachEventIds,
+    eventMatchMode,
+    eventAttendanceFilter,
+    outreachCombineMode,
     excludeNopeInOutreach,
     listSort,
     searchQuery,
@@ -844,9 +964,15 @@ export function StaffAttendanceReportsTab({
             );
           })
         : undefined;
+    const matchedEvents =
+      isOutreachMode && selectedOutreachEventIds.length > 0
+        ? getMatchedEventsForAccount(participant.accountId).map((m) => m.eventName)
+        : undefined;
     setDrawerParticipantId(participant.accountId);
     setSelectedTemplateId(defaultTpl.id);
-    setMessageDraft(fillTemplate(defaultTpl.body, participant, staffFirstName, matchedInterests));
+    setMessageDraft(
+      fillTemplate(defaultTpl.body, participant, staffFirstName, matchedInterests, matchedEvents)
+    );
     setDrawerStaffNotesDraft(participant.staffNotes || '');
     setOutreachChannel(participant.phone ? 'text' : 'email');
     setOutreachNote('');
@@ -1057,7 +1183,13 @@ export function StaffAttendanceReportsTab({
         staffNotes: notesChanged ? drawerStaffNotesDraft.trim() : undefined,
         staffName: staffDisplayName,
         staffSystemUserId,
-        reportSource: isOutreachMode ? 'outreach_interests' : drawerParticipant.bucket,
+        reportSource: isOutreachMode
+          ? selectedOutreachEventIds.length > 0 && selectedOutreachInterests.length > 0
+            ? 'outreach_combined'
+            : selectedOutreachEventIds.length > 0
+            ? 'outreach_events'
+            : 'outreach_interests'
+          : drawerParticipant.bucket,
       };
 
       let toastMsg = '';
@@ -1211,21 +1343,44 @@ export function StaffAttendanceReportsTab({
     return combinedInterestOptions.filter((opt) => opt.name.toLowerCase().includes(q));
   }, [combinedInterestOptions, interestDropdownSearch]);
 
-  // Participants in the currently selected queue (or Outreach Interests match, or full Contacts directory)
+  // Participants in the currently selected queue (or unified Outreach Events & Interests match, or full Contacts directory)
   const queueParticipants = useMemo(() => {
     if (isOutreachMode) {
-      if (selectedOutreachInterests.length === 0) return [];
+      const hasInterests = selectedOutreachInterests.length > 0;
+      const hasEvents = selectedOutreachEventIds.length > 0;
+      if (!hasInterests && !hasEvents) return [];
+
       const selectedLower = selectedOutreachInterests.map((s) => s.toLowerCase());
       return ageFilteredParticipants.filter((p) => {
         if (excludeNopeInOutreach && p.funnelStage === 'Nope') return false;
-        const personInterests = new Set<string>([
-          ...(p.interests || []).map((s) => s.trim().toLowerCase()),
-          ...(p.specialInterests || []).map((s) => s.trim().toLowerCase()),
-        ]);
-        if (interestMatchMode === 'all') {
-          return selectedLower.every((sel) => personInterests.has(sel));
+
+        let matchesInterests = false;
+        if (hasInterests) {
+          const personInterests = new Set<string>([
+            ...(p.interests || []).map((s) => s.trim().toLowerCase()),
+            ...(p.specialInterests || []).map((s) => s.trim().toLowerCase()),
+          ]);
+          matchesInterests =
+            interestMatchMode === 'all'
+              ? selectedLower.every((sel) => personInterests.has(sel))
+              : selectedLower.some((sel) => personInterests.has(sel));
         }
-        return selectedLower.some((sel) => personInterests.has(sel));
+
+        let matchesEvents = false;
+        if (hasEvents) {
+          const matchedEvs = getMatchedEventsForAccount(p.accountId);
+          matchesEvents =
+            eventMatchMode === 'all'
+              ? matchedEvs.length === selectedOutreachEventIds.length
+              : matchedEvs.length > 0;
+        }
+
+        if (hasInterests && hasEvents) {
+          return outreachCombineMode === 'intersection'
+            ? matchesInterests && matchesEvents
+            : matchesInterests || matchesEvents;
+        }
+        return hasEvents ? matchesEvents : matchesInterests;
       });
     }
     if (isContactsMode) {
@@ -1246,6 +1401,10 @@ export function StaffAttendanceReportsTab({
     isOutreachMode,
     selectedOutreachInterests,
     interestMatchMode,
+    selectedOutreachEventIds,
+    eventMatchMode,
+    outreachCombineMode,
+    getMatchedEventsForAccount,
     excludeNopeInOutreach,
     isContactsMode,
     contactsStatusFilter,
@@ -1543,7 +1702,7 @@ export function StaffAttendanceReportsTab({
               </>
             ) : isOutreachMode ? (
               <>
-                Target community members for upcoming workshops and events by combining self-selected <strong>Interests</strong> and staff-selected <strong>Special Interests</strong>, then reach out via <strong>Google Voice</strong>.
+                Build deduplicated outreach lists for upcoming workshops and events by combining <strong>Neon Event Sign-Ups</strong>, self-selected <strong>Interests</strong>, and staff-selected <strong>Special Interests</strong> — then reach out via <strong>Google Voice</strong>.
               </>
             ) : (
               <>
@@ -1567,8 +1726,13 @@ export function StaffAttendanceReportsTab({
               ) : isOutreachMode ? (
                 <>
                   <span className="flex items-center gap-1">
+                    <Ticket className="w-3.5 h-3.5 text-emerald-300" />
+                    {outreachEvents.length} Neon Events
+                  </span>
+                  <span>•</span>
+                  <span className="flex items-center gap-1">
                     <Target className="w-3.5 h-3.5 text-violet-300" />
-                    {combinedInterestOptions.length} Combined Interests Available
+                    {combinedInterestOptions.length} Combined Interests
                   </span>
                   <span>•</span>
                   <span>{summary.totalAccounts ?? participants.length} Searchable Accounts</span>
@@ -1608,7 +1772,22 @@ export function StaffAttendanceReportsTab({
 
           <button
             type="button"
-            onClick={() => loadReports(true)}
+            onClick={() => {
+              loadReports(true);
+              if (isOutreachMode) {
+                loadOutreachEventsList(true);
+                if (selectedOutreachEventIds.length > 0) {
+                  setIsLoadingEventRegistrations(true);
+                  fetchOutreachEventRegistrations(selectedOutreachEventIds, true)
+                    .then((res) => {
+                      if (res.success && res.events) {
+                        setEventRegistrationsById((prev) => ({ ...prev, ...res.events }));
+                      }
+                    })
+                    .finally(() => setIsLoadingEventRegistrations(false));
+                }
+              }
+            }}
             disabled={isRefreshing || isLoading}
             className="px-3.5 py-2 rounded-xl text-xs font-semibold bg-white/10 hover:bg-white/20 text-white border border-white/20 flex items-center gap-2 transition-colors cursor-pointer disabled:opacity-50"
           >
@@ -1806,7 +1985,7 @@ export function StaffAttendanceReportsTab({
       </div>
       )}
 
-      {/* Outreach Reports Selector & Combined Interests Picker (Outreach mode only) */}
+      {/* Outreach Reports Selector & Unified Events + Interests Builder (Outreach mode only) */}
       {isOutreachMode && (
         <div className="space-y-4">
           {/* Extensible Report Type Switcher */}
@@ -1827,8 +2006,8 @@ export function StaffAttendanceReportsTab({
               />
               <div>
                 <div className="text-xs sm:text-sm font-bold flex items-center gap-2">
-                  <span>Interests Report</span>
-                  {selectedOutreachInterests.length > 0 && (
+                  <span>Interests &amp; Events Report</span>
+                  {(selectedOutreachInterests.length > 0 || selectedOutreachEventIds.length > 0) && (
                     <span className="px-2 py-0.5 rounded-full bg-white/20 text-white text-[11px] font-mono font-black">
                       {filteredParticipants.length} matches
                     </span>
@@ -1839,52 +2018,56 @@ export function StaffAttendanceReportsTab({
                     activeOutreachReport === 'interests' ? 'text-violet-100' : 'text-stone-500'
                   }`}
                 >
-                  Combines self-selected Interests &amp; staff Special Interests
+                  Combine Neon Event sign-ups, self-selected Interests &amp; staff Special Interests
                 </p>
               </div>
             </button>
           </div>
 
-          {/* Combined Deduplicated Multi-Select Interests Bar */}
+          {/* Unified Multi-Select Events + Interests Audience Builder */}
           {activeOutreachReport === 'interests' && (
-            <div className="p-4 rounded-2xl bg-white border border-violet-200 shadow-2xs space-y-3">
-              <div className="flex flex-col md:flex-row md:items-center justify-between gap-3">
+            <div className="p-4 rounded-2xl bg-white border border-violet-200 shadow-2xs space-y-4">
+              <div className="flex flex-col md:flex-row md:items-center justify-between gap-3 pb-3 border-b border-stone-100">
                 <div>
                   <h3 className="font-fredoka font-bold text-base text-stone-900 flex items-center gap-2">
-                    <Target className="w-4 h-4 text-violet-600" />
-                    <span>Pick One or More Interests</span>
+                    <Sparkles className="w-4 h-4 text-violet-600" />
+                    <span>Build Your Outreach Audience (Events &amp;/or Interests)</span>
                   </h3>
                   <p className="text-xs text-stone-500">
-                    Deduplicated list from both <strong>Interests</strong> (self-selected) and <strong>Special Interests</strong> (staff-selected). Example: pick <em>Electronics</em> + <em>Puppets</em> for an Animatronics Workshop.
+                    Pick Neon <strong>Events</strong> people signed up for, <strong>Interests / Special Interests</strong>, or <strong>both</strong> — automatically deduplicated so nobody gets texted twice.
                   </p>
                 </div>
 
                 <div className="flex flex-wrap items-center gap-2 shrink-0">
-                  {/* Any (OR) vs All (AND) Toggle */}
-                  <div className="inline-flex items-center p-1 rounded-xl bg-stone-100 border border-stone-200">
-                    <button
-                      type="button"
-                      onClick={() => setInterestMatchMode('any')}
-                      className={`px-2.5 py-1 rounded-lg text-xs font-bold cursor-pointer transition-all ${
-                        interestMatchMode === 'any'
-                          ? 'bg-white text-violet-800 shadow-xs'
-                          : 'text-stone-600 hover:text-stone-900'
-                      }`}
-                    >
-                      Match Any (OR)
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setInterestMatchMode('all')}
-                      className={`px-2.5 py-1 rounded-lg text-xs font-bold cursor-pointer transition-all ${
-                        interestMatchMode === 'all'
-                          ? 'bg-white text-violet-800 shadow-xs'
-                          : 'text-stone-600 hover:text-stone-900'
-                      }`}
-                    >
-                      Match All (AND)
-                    </button>
-                  </div>
+                  {/* Combine Mode Toggle (only shown when BOTH Events and Interests are selected) */}
+                  {selectedOutreachEventIds.length > 0 && selectedOutreachInterests.length > 0 && (
+                    <div className="inline-flex items-center p-1 rounded-xl bg-indigo-50 border border-indigo-200">
+                      <button
+                        type="button"
+                        onClick={() => setOutreachCombineMode('union')}
+                        title="Include anyone who signed up for selected events OR has selected interests"
+                        className={`px-2.5 py-1 rounded-lg text-xs font-bold cursor-pointer transition-all ${
+                          outreachCombineMode === 'union'
+                            ? 'bg-indigo-600 text-white shadow-xs'
+                            : 'text-indigo-800 hover:bg-indigo-100'
+                        }`}
+                      >
+                        Event OR Interest
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setOutreachCombineMode('intersection')}
+                        title="Only include people who match BOTH selected events AND selected interests"
+                        className={`px-2.5 py-1 rounded-lg text-xs font-bold cursor-pointer transition-all ${
+                          outreachCombineMode === 'intersection'
+                            ? 'bg-indigo-600 text-white shadow-xs'
+                            : 'text-indigo-800 hover:bg-indigo-100'
+                        }`}
+                      >
+                        Event AND Interest
+                      </button>
+                    </div>
+                  )}
 
                   {/* Exclude Nope Checkbox Pill */}
                   <label className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl bg-stone-100 border border-stone-200 text-xs font-semibold text-stone-700 cursor-pointer select-none">
@@ -1896,147 +2079,393 @@ export function StaffAttendanceReportsTab({
                     />
                     <span>Exclude Nope</span>
                   </label>
-                </div>
-              </div>
 
-              {/* Multi-Select Dropdown Trigger + Selected Chips */}
-              <div className="relative">
-                <div className="flex flex-wrap items-center gap-2 p-2.5 rounded-xl border border-stone-300 bg-stone-50/70 focus-within:bg-white focus-within:ring-2 focus-within:ring-violet-500/30">
-                  {selectedOutreachInterests.map((sel) => (
-                    <span
-                      key={sel}
-                      className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-violet-600 text-white text-xs font-bold shadow-2xs"
-                    >
-                      <span>{sel}</span>
-                      <button
-                        type="button"
-                        onClick={() =>
-                          setSelectedOutreachInterests((prev) =>
-                            prev.filter((item) => item.toLowerCase() !== sel.toLowerCase())
-                          )
-                        }
-                        className="hover:bg-white/20 rounded p-0.5 cursor-pointer"
-                        aria-label={`Remove ${sel}`}
-                      >
-                        <X className="w-3 h-3" />
-                      </button>
-                    </span>
-                  ))}
-
-                  <button
-                    type="button"
-                    onClick={() => setIsInterestDropdownOpen((o) => !o)}
-                    className="flex-1 min-w-[200px] text-left px-2 py-1 text-xs sm:text-sm text-stone-500 hover:text-stone-800 flex items-center justify-between gap-2 cursor-pointer"
-                  >
-                    <span>
-                      {selectedOutreachInterests.length === 0
-                        ? 'Click to pick interests (e.g. Electronics, Puppets, Cosplay)...'
-                        : 'Add more interests...'}
-                    </span>
-                    {isInterestDropdownOpen ? (
-                      <ChevronUp className="w-4 h-4 text-stone-400 shrink-0" />
-                    ) : (
-                      <ChevronDown className="w-4 h-4 text-stone-400 shrink-0" />
-                    )}
-                  </button>
-
-                  {selectedOutreachInterests.length > 0 && (
+                  {(selectedOutreachEventIds.length > 0 || selectedOutreachInterests.length > 0) && (
                     <button
                       type="button"
-                      onClick={() => setSelectedOutreachInterests([])}
-                      className="px-2.5 py-1 rounded-lg bg-stone-200 hover:bg-stone-300 text-stone-700 text-xs font-bold cursor-pointer"
+                      onClick={() => {
+                        setSelectedOutreachEventIds([]);
+                        setSelectedOutreachInterests([]);
+                      }}
+                      className="px-2.5 py-1.5 rounded-xl bg-stone-200 hover:bg-stone-300 text-stone-700 text-xs font-bold cursor-pointer"
                     >
                       Clear All
                     </button>
                   )}
                 </div>
+              </div>
 
-                {/* Dropdown Panel */}
-                {isInterestDropdownOpen && (
-                  <div className="mt-2 rounded-2xl bg-white border border-stone-200 shadow-xl p-3 space-y-2.5 z-30">
-                    <div className="flex items-center justify-between gap-2">
-                      <div className="relative flex-1">
-                        <Search className="w-3.5 h-3.5 text-stone-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
-                        <input
-                          type="text"
-                          value={interestDropdownSearch}
-                          onChange={(e) => setInterestDropdownSearch(e.target.value)}
-                          placeholder="Filter interests..."
-                          className="w-full pl-8 pr-3 py-1.5 rounded-lg border border-stone-200 text-xs text-stone-800 focus:outline-none focus:ring-2 focus:ring-violet-500/30"
-                        />
-                      </div>
+              {/* Side-by-Side Pickers: Neon Events + Combined Interests */}
+              <div className="grid grid-cols-1 xl:grid-cols-2 gap-4">
+                {/* LEFT: Neon Event Sign-Ups Picker */}
+                <div className="space-y-2.5 p-3.5 rounded-xl bg-emerald-50/40 border border-emerald-200/80">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <label className="text-xs font-extrabold uppercase tracking-wider text-emerald-950 flex items-center gap-1.5">
+                      <Ticket className="w-3.5 h-3.5 text-emerald-600" />
+                      <span>Neon Event Sign-Ups</span>
+                      {isLoadingEventRegistrations && (
+                        <RefreshCw className="w-3 h-3 text-emerald-600 animate-spin" />
+                      )}
+                    </label>
+
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      {selectedOutreachEventIds.length > 1 && (
+                        <div className="inline-flex items-center p-0.5 rounded-lg bg-white border border-emerald-200 text-[11px]">
+                          <button
+                            type="button"
+                            onClick={() => setEventMatchMode('any')}
+                            className={`px-2 py-0.5 rounded-md font-bold cursor-pointer ${
+                              eventMatchMode === 'any'
+                                ? 'bg-emerald-600 text-white'
+                                : 'text-stone-600 hover:text-stone-900'
+                            }`}
+                          >
+                            Any (OR)
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setEventMatchMode('all')}
+                            className={`px-2 py-0.5 rounded-md font-bold cursor-pointer ${
+                              eventMatchMode === 'all'
+                                ? 'bg-emerald-600 text-white'
+                                : 'text-stone-600 hover:text-stone-900'
+                            }`}
+                          >
+                            All (AND)
+                          </button>
+                        </div>
+                      )}
+
+                      {selectedOutreachEventIds.length > 0 && (
+                        <select
+                          aria-label="Filter by Event Attendance"
+                          value={eventAttendanceFilter}
+                          onChange={(e) =>
+                            setEventAttendanceFilter(
+                              e.target.value as 'all' | 'attended' | 'not_attended'
+                            )
+                          }
+                          className="px-2 py-1 rounded-lg border border-emerald-200 bg-white text-[11px] font-bold text-emerald-900 cursor-pointer"
+                        >
+                          <option value="all">All Sign-Ups</option>
+                          <option value="attended">Attended Only</option>
+                          <option value="not_attended">Not Marked Attended</option>
+                        </select>
+                      )}
+                    </div>
+                  </div>
+
+                  {/* Selected Event Chips + Dropdown Trigger */}
+                  <div className="relative">
+                    <div className="flex flex-wrap items-center gap-1.5 p-2 rounded-xl border border-emerald-300/80 bg-white focus-within:ring-2 focus-within:ring-emerald-500/30">
+                      {selectedOutreachEventIds.map((evId) => {
+                        const ev = outreachEventsById.get(evId);
+                        const regBucket = eventRegistrationsById[evId];
+                        return (
+                          <span
+                            key={evId}
+                            className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-emerald-600 text-white text-xs font-bold shadow-2xs"
+                          >
+                            <span className="truncate max-w-[200px]">{ev?.name || `Event #${evId}`}</span>
+                            {regBucket && (
+                              <span className="px-1.5 py-0.2 rounded bg-white/20 text-[10px] font-mono">
+                                {regBucket.totalRegistrants}
+                              </span>
+                            )}
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setSelectedOutreachEventIds((prev) => prev.filter((id) => id !== evId))
+                              }
+                              className="hover:bg-white/20 rounded p-0.5 cursor-pointer"
+                              aria-label={`Remove ${ev?.name || evId}`}
+                            >
+                              <X className="w-3 h-3" />
+                            </button>
+                          </span>
+                        );
+                      })}
+
                       <button
                         type="button"
-                        onClick={() => setIsInterestDropdownOpen(false)}
-                        className="px-3 py-1.5 rounded-lg bg-violet-600 hover:bg-violet-700 text-white text-xs font-bold cursor-pointer"
+                        onClick={() => {
+                          setIsEventDropdownOpen((o) => !o);
+                          setIsInterestDropdownOpen(false);
+                        }}
+                        className="flex-1 min-w-[170px] text-left px-2 py-1 text-xs text-stone-500 hover:text-stone-800 flex items-center justify-between gap-2 cursor-pointer"
                       >
-                        Done
+                        <span>
+                          {isLoadingOutreachEvents && outreachEvents.length === 0
+                            ? 'Loading Neon events...'
+                            : selectedOutreachEventIds.length === 0
+                            ? 'Pick Neon events (e.g. Maker Melee, Electronics Club)...'
+                            : 'Add more events...'}
+                        </span>
+                        {isEventDropdownOpen ? (
+                          <ChevronUp className="w-4 h-4 text-stone-400 shrink-0" />
+                        ) : (
+                          <ChevronDown className="w-4 h-4 text-stone-400 shrink-0" />
+                        )}
                       </button>
                     </div>
 
-                    <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-1.5 max-h-64 overflow-y-auto pr-1">
-                      {filteredDropdownInterestOptions.map((opt) => {
-                        const isChecked = selectedOutreachInterests.some(
-                          (s) => s.toLowerCase() === opt.name.toLowerCase()
-                        );
-                        const sourceLabel =
-                          opt.inSelf && opt.inSpecial
-                            ? 'Both'
-                            : opt.inSpecial
-                            ? 'Staff ⭐'
-                            : 'Self';
-
-                        return (
+                    {/* Events Dropdown Panel */}
+                    {isEventDropdownOpen && (
+                      <div className="mt-2 rounded-2xl bg-white border border-stone-200 shadow-xl p-3 space-y-2.5 z-30">
+                        <div className="flex items-center justify-between gap-2">
+                          <div className="relative flex-1">
+                            <Search className="w-3.5 h-3.5 text-stone-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+                            <input
+                              type="text"
+                              value={eventDropdownSearch}
+                              onChange={(e) => setEventDropdownSearch(e.target.value)}
+                              placeholder="Search Neon events by name or date..."
+                              className="w-full pl-8 pr-3 py-1.5 rounded-lg border border-stone-200 text-xs text-stone-800 focus:outline-none focus:ring-2 focus:ring-emerald-500/30"
+                            />
+                          </div>
                           <button
-                            key={opt.name}
                             type="button"
-                            onClick={() => {
-                              setSelectedOutreachInterests((prev) =>
-                                isChecked
-                                  ? prev.filter((s) => s.toLowerCase() !== opt.name.toLowerCase())
-                                  : [...prev, opt.name]
-                              );
-                            }}
-                            className={`px-2.5 py-2 rounded-xl border text-left text-xs transition-all cursor-pointer flex items-center justify-between gap-2 ${
-                              isChecked
-                                ? 'bg-violet-50 border-violet-400 text-violet-950 font-bold ring-1 ring-violet-200'
-                                : 'bg-stone-50/70 hover:bg-stone-100 border-stone-200 text-stone-700'
-                            }`}
+                            onClick={() => setIsEventDropdownOpen(false)}
+                            className="px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold cursor-pointer"
                           >
-                            <div className="flex items-center gap-2 min-w-0">
-                              <span
-                                className={`w-4 h-4 rounded flex items-center justify-center shrink-0 border ${
-                                  isChecked
-                                    ? 'bg-violet-600 border-violet-600 text-white'
-                                    : 'bg-white border-stone-300'
-                                }`}
-                              >
-                                {isChecked && <Check className="w-3 h-3 stroke-[3]" />}
-                              </span>
-                              <span className="truncate">{opt.name}</span>
-                            </div>
-                            <div className="flex items-center gap-1 shrink-0">
-                              <span
-                                className={`px-1.5 py-0.2 rounded text-[9px] font-bold uppercase ${
-                                  opt.inSelf && opt.inSpecial
-                                    ? 'bg-indigo-100 text-indigo-700'
-                                    : opt.inSpecial
-                                    ? 'bg-amber-100 text-amber-800'
-                                    : 'bg-stone-200/80 text-stone-600'
-                                }`}
-                              >
-                                {sourceLabel}
-                              </span>
-                              <span className="font-mono text-[10px] text-stone-500 min-w-[20px] text-right">
-                                {opt.count}
-                              </span>
-                            </div>
+                            Done
                           </button>
-                        );
-                      })}
-                    </div>
+                        </div>
+
+                        <div className="space-y-1 max-h-64 overflow-y-auto pr-1">
+                          {filteredDropdownEvents.length === 0 ? (
+                            <p className="text-xs text-stone-400 italic py-4 text-center">
+                              No matching Neon events found.
+                            </p>
+                          ) : (
+                            filteredDropdownEvents.map((ev) => {
+                              const isChecked = selectedOutreachEventIds.includes(ev.id);
+                              const cachedBucket = eventRegistrationsById[ev.id];
+                              return (
+                                <button
+                                  key={ev.id}
+                                  type="button"
+                                  onClick={() => {
+                                    setSelectedOutreachEventIds((prev) =>
+                                      isChecked
+                                        ? prev.filter((id) => id !== ev.id)
+                                        : [...prev, ev.id]
+                                    );
+                                  }}
+                                  className={`w-full px-2.5 py-2 rounded-xl border text-left text-xs transition-all cursor-pointer flex items-center justify-between gap-2 ${
+                                    isChecked
+                                      ? 'bg-emerald-50 border-emerald-400 text-emerald-950 font-bold ring-1 ring-emerald-200'
+                                      : 'bg-stone-50/70 hover:bg-stone-100 border-stone-200 text-stone-700'
+                                  }`}
+                                >
+                                  <div className="flex items-center gap-2 min-w-0">
+                                    <span
+                                      className={`w-4 h-4 rounded flex items-center justify-center shrink-0 border ${
+                                        isChecked
+                                          ? 'bg-emerald-600 border-emerald-600 text-white'
+                                          : 'bg-white border-stone-300'
+                                      }`}
+                                    >
+                                      {isChecked && <Check className="w-3 h-3 stroke-[3]" />}
+                                    </span>
+                                    <span className="truncate">{ev.name}</span>
+                                  </div>
+                                  <div className="flex items-center gap-1.5 shrink-0">
+                                    {ev.startDateFormatted && (
+                                      <span className="font-mono text-[10px] text-stone-500">
+                                        {ev.startDateFormatted}
+                                      </span>
+                                    )}
+                                    {ev.archived && (
+                                      <span className="px-1.5 py-0.2 rounded bg-stone-200 text-stone-600 text-[9px] font-bold uppercase">
+                                        Archived
+                                      </span>
+                                    )}
+                                    {cachedBucket && (
+                                      <span className="px-1.5 py-0.2 rounded bg-emerald-100 text-emerald-800 font-mono text-[10px] font-bold">
+                                        {cachedBucket.totalRegistrants}
+                                      </span>
+                                    )}
+                                  </div>
+                                </button>
+                              );
+                            })
+                          )}
+                        </div>
+                      </div>
+                    )}
                   </div>
-                )}
+                </div>
+
+                {/* RIGHT: Combined Deduplicated Interests Picker */}
+                <div className="space-y-2.5 p-3.5 rounded-xl bg-violet-50/40 border border-violet-200/80">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <label className="text-xs font-extrabold uppercase tracking-wider text-violet-950 flex items-center gap-1.5">
+                      <Target className="w-3.5 h-3.5 text-violet-600" />
+                      <span>Interests &amp; Special Interests</span>
+                    </label>
+
+                    {selectedOutreachInterests.length > 1 && (
+                      <div className="inline-flex items-center p-0.5 rounded-lg bg-white border border-violet-200 text-[11px]">
+                        <button
+                          type="button"
+                          onClick={() => setInterestMatchMode('any')}
+                          className={`px-2 py-0.5 rounded-md font-bold cursor-pointer ${
+                            interestMatchMode === 'any'
+                              ? 'bg-violet-600 text-white'
+                              : 'text-stone-600 hover:text-stone-900'
+                          }`}
+                        >
+                          Any (OR)
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setInterestMatchMode('all')}
+                          className={`px-2 py-0.5 rounded-md font-bold cursor-pointer ${
+                            interestMatchMode === 'all'
+                              ? 'bg-violet-600 text-white'
+                              : 'text-stone-600 hover:text-stone-900'
+                          }`}
+                        >
+                          All (AND)
+                        </button>
+                      </div>
+                    )}
+                  </div>
+
+                  {/* Selected Interest Chips + Dropdown Trigger */}
+                  <div className="relative">
+                    <div className="flex flex-wrap items-center gap-1.5 p-2 rounded-xl border border-violet-300/80 bg-white focus-within:ring-2 focus-within:ring-violet-500/30">
+                      {selectedOutreachInterests.map((sel) => (
+                        <span
+                          key={sel}
+                          className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-violet-600 text-white text-xs font-bold shadow-2xs"
+                        >
+                          <span>{sel}</span>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setSelectedOutreachInterests((prev) =>
+                                prev.filter((item) => item.toLowerCase() !== sel.toLowerCase())
+                              )
+                            }
+                            className="hover:bg-white/20 rounded p-0.5 cursor-pointer"
+                            aria-label={`Remove ${sel}`}
+                          >
+                            <X className="w-3 h-3" />
+                          </button>
+                        </span>
+                      ))}
+
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setIsInterestDropdownOpen((o) => !o);
+                          setIsEventDropdownOpen(false);
+                        }}
+                        className="flex-1 min-w-[170px] text-left px-2 py-1 text-xs text-stone-500 hover:text-stone-800 flex items-center justify-between gap-2 cursor-pointer"
+                      >
+                        <span>
+                          {selectedOutreachInterests.length === 0
+                            ? 'Pick interests (e.g. Electronics, Puppets, Cosplay)...'
+                            : 'Add more interests...'}
+                        </span>
+                        {isInterestDropdownOpen ? (
+                          <ChevronUp className="w-4 h-4 text-stone-400 shrink-0" />
+                        ) : (
+                          <ChevronDown className="w-4 h-4 text-stone-400 shrink-0" />
+                        )}
+                      </button>
+                    </div>
+
+                    {/* Interests Dropdown Panel */}
+                    {isInterestDropdownOpen && (
+                      <div className="mt-2 rounded-2xl bg-white border border-stone-200 shadow-xl p-3 space-y-2.5 z-30">
+                        <div className="flex items-center justify-between gap-2">
+                          <div className="relative flex-1">
+                            <Search className="w-3.5 h-3.5 text-stone-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+                            <input
+                              type="text"
+                              value={interestDropdownSearch}
+                              onChange={(e) => setInterestDropdownSearch(e.target.value)}
+                              placeholder="Filter interests..."
+                              className="w-full pl-8 pr-3 py-1.5 rounded-lg border border-stone-200 text-xs text-stone-800 focus:outline-none focus:ring-2 focus:ring-violet-500/30"
+                            />
+                          </div>
+                          <button
+                            type="button"
+                            onClick={() => setIsInterestDropdownOpen(false)}
+                            className="px-3 py-1.5 rounded-lg bg-violet-600 hover:bg-violet-700 text-white text-xs font-bold cursor-pointer"
+                          >
+                            Done
+                          </button>
+                        </div>
+
+                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5 max-h-64 overflow-y-auto pr-1">
+                          {filteredDropdownInterestOptions.map((opt) => {
+                            const isChecked = selectedOutreachInterests.some(
+                              (s) => s.toLowerCase() === opt.name.toLowerCase()
+                            );
+                            const sourceLabel =
+                              opt.inSelf && opt.inSpecial
+                                ? 'Both'
+                                : opt.inSpecial
+                                ? 'Staff ⭐'
+                                : 'Self';
+
+                            return (
+                              <button
+                                key={opt.name}
+                                type="button"
+                                onClick={() => {
+                                  setSelectedOutreachInterests((prev) =>
+                                    isChecked
+                                      ? prev.filter((s) => s.toLowerCase() !== opt.name.toLowerCase())
+                                      : [...prev, opt.name]
+                                  );
+                                }}
+                                className={`px-2.5 py-2 rounded-xl border text-left text-xs transition-all cursor-pointer flex items-center justify-between gap-2 ${
+                                  isChecked
+                                    ? 'bg-violet-50 border-violet-400 text-violet-950 font-bold ring-1 ring-violet-200'
+                                    : 'bg-stone-50/70 hover:bg-stone-100 border-stone-200 text-stone-700'
+                                }`}
+                              >
+                                <div className="flex items-center gap-2 min-w-0">
+                                  <span
+                                    className={`w-4 h-4 rounded flex items-center justify-center shrink-0 border ${
+                                      isChecked
+                                        ? 'bg-violet-600 border-violet-600 text-white'
+                                        : 'bg-white border-stone-300'
+                                    }`}
+                                  >
+                                    {isChecked && <Check className="w-3 h-3 stroke-[3]" />}
+                                  </span>
+                                  <span className="truncate">{opt.name}</span>
+                                </div>
+                                <div className="flex items-center gap-1 shrink-0">
+                                  <span
+                                    className={`px-1.5 py-0.2 rounded text-[9px] font-bold uppercase ${
+                                      opt.inSelf && opt.inSpecial
+                                        ? 'bg-indigo-100 text-indigo-700'
+                                        : opt.inSpecial
+                                        ? 'bg-amber-100 text-amber-800'
+                                        : 'bg-stone-200/80 text-stone-600'
+                                    }`}
+                                  >
+                                    {sourceLabel}
+                                  </span>
+                                  <span className="font-mono text-[10px] text-stone-500 min-w-[20px] text-right">
+                                    {opt.count}
+                                  </span>
+                                </div>
+                              </button>
+                            );
+                          })}
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                </div>
               </div>
             </div>
           )}
@@ -2600,37 +3029,88 @@ export function StaffAttendanceReportsTab({
             Try Again
           </button>
         </div>
-      ) : isOutreachMode && selectedOutreachInterests.length === 0 ? (
-        <div className="p-8 rounded-2xl bg-white border border-violet-200 text-center space-y-4">
+      ) : isOutreachMode &&
+        selectedOutreachInterests.length === 0 &&
+        selectedOutreachEventIds.length === 0 ? (
+        <div className="p-8 rounded-2xl bg-white border border-violet-200 text-center space-y-5">
           <div className="w-12 h-12 rounded-2xl bg-violet-100 text-violet-700 flex items-center justify-center mx-auto">
-            <Target className="w-6 h-6" />
+            <Sparkles className="w-6 h-6" />
           </div>
           <div className="space-y-1">
             <h3 className="font-fredoka font-bold text-stone-900 text-lg">
-              Choose Interests to Build Your Outreach List
+              Choose Neon Events and/or Interests to Build Your Outreach List
             </h3>
-            <p className="text-xs sm:text-sm text-stone-500 max-w-lg mx-auto">
-              Click one or more interests below (or use the dropdown above) to pull everyone who selected them in Neon One <strong>Interests</strong> or <strong>Special Interests</strong>.
+            <p className="text-xs sm:text-sm text-stone-500 max-w-xl mx-auto">
+              Click any recent <strong>Neon Event</strong> or <strong>Interest</strong> below (or combine both in the pickers above) to build a single deduplicated outreach audience.
             </p>
           </div>
-          <div className="flex flex-wrap items-center justify-center gap-2 max-w-3xl mx-auto pt-1">
-            {combinedInterestOptions.map((opt) => (
-              <button
-                key={opt.name}
-                type="button"
-                onClick={() => setSelectedOutreachInterests((prev) => [...prev, opt.name])}
-                className="px-3 py-1.5 rounded-xl bg-stone-50 hover:bg-violet-50 border border-stone-200 hover:border-violet-300 text-xs font-bold text-stone-700 hover:text-violet-900 inline-flex items-center gap-1.5 transition-colors cursor-pointer"
-              >
-                {opt.inSpecial && !opt.inSelf && (
-                  <Star className="w-3 h-3 fill-amber-400 text-amber-500" />
-                )}
-                <span>{opt.name}</span>
-                <span className="px-1.5 py-0.2 rounded-full bg-white border border-stone-200 text-[10px] font-mono text-stone-500">
-                  {opt.count}
-                </span>
-              </button>
-            ))}
+
+          {outreachEvents.length > 0 && (
+            <div className="space-y-2 max-w-3xl mx-auto">
+              <p className="text-[10px] font-extrabold uppercase tracking-wider text-emerald-800 flex items-center justify-center gap-1.5">
+                <Ticket className="w-3.5 h-3.5 text-emerald-600" />
+                <span>Quick-Pick Recent Neon Events</span>
+              </p>
+              <div className="flex flex-wrap items-center justify-center gap-2">
+                {outreachEvents
+                  .filter((ev) => !ev.archived)
+                  .slice(0, 10)
+                  .map((ev) => (
+                    <button
+                      key={ev.id}
+                      type="button"
+                      onClick={() => setSelectedOutreachEventIds((prev) => [...prev, ev.id])}
+                      className="px-3 py-1.5 rounded-xl bg-emerald-50/70 hover:bg-emerald-100 border border-emerald-200 hover:border-emerald-300 text-xs font-bold text-emerald-950 inline-flex items-center gap-1.5 transition-colors cursor-pointer"
+                    >
+                      <Ticket className="w-3 h-3 text-emerald-600" />
+                      <span className="truncate max-w-[220px]">{ev.name}</span>
+                      {ev.startDateFormatted && (
+                        <span className="font-mono text-[10px] text-emerald-700">
+                          {ev.startDateFormatted}
+                        </span>
+                      )}
+                    </button>
+                  ))}
+              </div>
+            </div>
+          )}
+
+          <div className="space-y-2 max-w-3xl mx-auto pt-1">
+            <p className="text-[10px] font-extrabold uppercase tracking-wider text-violet-800 flex items-center justify-center gap-1.5">
+              <Target className="w-3.5 h-3.5 text-violet-600" />
+              <span>Quick-Pick Interests &amp; Special Interests</span>
+            </p>
+            <div className="flex flex-wrap items-center justify-center gap-2">
+              {combinedInterestOptions.map((opt) => (
+                <button
+                  key={opt.name}
+                  type="button"
+                  onClick={() => setSelectedOutreachInterests((prev) => [...prev, opt.name])}
+                  className="px-3 py-1.5 rounded-xl bg-stone-50 hover:bg-violet-50 border border-stone-200 hover:border-violet-300 text-xs font-bold text-stone-700 hover:text-violet-900 inline-flex items-center gap-1.5 transition-colors cursor-pointer"
+                >
+                  {opt.inSpecial && !opt.inSelf && (
+                    <Star className="w-3 h-3 fill-amber-400 text-amber-500" />
+                  )}
+                  <span>{opt.name}</span>
+                  <span className="px-1.5 py-0.2 rounded-full bg-white border border-stone-200 text-[10px] font-mono text-stone-500">
+                    {opt.count}
+                  </span>
+                </button>
+              ))}
+            </div>
           </div>
+        </div>
+      ) : isOutreachMode &&
+        isLoadingEventRegistrations &&
+        filteredParticipants.length === 0 ? (
+        <div className="p-10 rounded-2xl bg-white border border-emerald-200 text-center space-y-2.5">
+          <RefreshCw className="w-7 h-7 text-emerald-600 animate-spin mx-auto" />
+          <h3 className="font-fredoka font-bold text-stone-800 text-base">
+            Loading Neon Event Registrations...
+          </h3>
+          <p className="text-xs text-stone-500">
+            Pulling sign-ups and attendance records for your selected event(s).
+          </p>
         </div>
       ) : filteredParticipants.length === 0 ? (
         <div className="p-10 rounded-2xl bg-white border border-stone-200 text-center space-y-2.5">
@@ -2891,43 +3371,62 @@ export function StaffAttendanceReportsTab({
                       )}
                     </div>
 
-                    {/* Matched Interests Highlight Row in Outreach Reports mode */}
-                    {isOutreachMode && selectedOutreachInterests.length > 0 && (
-                      <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
-                        {selectedOutreachInterests
-                          .filter((sel) => {
-                            const lower = sel.toLowerCase();
-                            return (
-                              (p.interests || []).some((x) => x.toLowerCase() === lower) ||
-                              (p.specialInterests || []).some((x) => x.toLowerCase() === lower)
-                            );
-                          })
-                          .map((matched) => {
-                            const lower = matched.toLowerCase();
-                            const inSelf = (p.interests || []).some((x) => x.toLowerCase() === lower);
-                            const inSpec = (p.specialInterests || []).some((x) => x.toLowerCase() === lower);
-                            return (
-                              <span
-                                key={matched}
-                                className="px-2 py-0.5 rounded-full bg-violet-100 text-violet-900 border border-violet-300 text-[10px] font-extrabold inline-flex items-center gap-1"
-                                title={
-                                  inSelf && inSpec
-                                    ? 'In both Interests & Special Interests'
-                                    : inSpec
-                                    ? 'Staff-selected Special Interest'
-                                    : 'Self-selected Interest'
-                                }
-                              >
-                                <Target className="w-2.5 h-2.5 text-violet-600" />
-                                <span>{matched}</span>
-                                <span className="text-[9px] font-semibold text-violet-600">
-                                  {inSelf && inSpec ? '(Both)' : inSpec ? '(Staff)' : '(Self)'}
-                                </span>
+                    {/* Matched Events & Interests Highlight Row in Outreach Reports mode */}
+                    {isOutreachMode &&
+                      (selectedOutreachEventIds.length > 0 || selectedOutreachInterests.length > 0) && (
+                        <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
+                          {getMatchedEventsForAccount(p.accountId).map((evMatch) => (
+                            <span
+                              key={`ev-${evMatch.eventId}`}
+                              className="px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-950 border border-emerald-300 text-[10px] font-extrabold inline-flex items-center gap-1"
+                              title={
+                                evMatch.attended
+                                  ? `Registered & marked attended for ${evMatch.eventName}`
+                                  : `Registered for ${evMatch.eventName}`
+                              }
+                            >
+                              <Ticket className="w-2.5 h-2.5 text-emerald-700" />
+                              <span className="truncate max-w-[180px]">{evMatch.eventName}</span>
+                              <span className="text-[9px] font-semibold text-emerald-700">
+                                {evMatch.attended ? '(Attended)' : '(Signed Up)'}
                               </span>
-                            );
-                          })}
-                      </div>
-                    )}
+                            </span>
+                          ))}
+
+                          {selectedOutreachInterests
+                            .filter((sel) => {
+                              const lower = sel.toLowerCase();
+                              return (
+                                (p.interests || []).some((x) => x.toLowerCase() === lower) ||
+                                (p.specialInterests || []).some((x) => x.toLowerCase() === lower)
+                              );
+                            })
+                            .map((matched) => {
+                              const lower = matched.toLowerCase();
+                              const inSelf = (p.interests || []).some((x) => x.toLowerCase() === lower);
+                              const inSpec = (p.specialInterests || []).some((x) => x.toLowerCase() === lower);
+                              return (
+                                <span
+                                  key={matched}
+                                  className="px-2 py-0.5 rounded-full bg-violet-100 text-violet-900 border border-violet-300 text-[10px] font-extrabold inline-flex items-center gap-1"
+                                  title={
+                                    inSelf && inSpec
+                                      ? 'In both Interests & Special Interests'
+                                      : inSpec
+                                      ? 'Staff-selected Special Interest'
+                                      : 'Self-selected Interest'
+                                  }
+                                >
+                                  <Target className="w-2.5 h-2.5 text-violet-600" />
+                                  <span>{matched}</span>
+                                  <span className="text-[9px] font-semibold text-violet-600">
+                                    {inSelf && inSpec ? '(Both)' : inSpec ? '(Staff)' : '(Self)'}
+                                  </span>
+                                </span>
+                              );
+                            })}
+                        </div>
+                      )}
 
                     {/* Inline Self-Selected Interests & Custom Interests Preview (when toggled ON) */}
                     {previewFields.interests &&
@@ -4812,7 +5311,26 @@ export function StaffAttendanceReportsTab({
                       type="button"
                       onClick={() => {
                         setSelectedTemplateId(tpl.id);
-                        setMessageDraft(fillTemplate(tpl.body, drawerParticipant, staffFirstName));
+                        const matchedInts =
+                          isOutreachMode && selectedOutreachInterests.length > 0
+                            ? [
+                                ...(drawerParticipant.specialInterests || []),
+                                ...(drawerParticipant.interests || []),
+                              ].filter((item, idx, arr) => {
+                                const lower = item.toLowerCase();
+                                return (
+                                  selectedOutreachInterests.some((sel) => sel.toLowerCase() === lower) &&
+                                  arr.findIndex((x) => x.toLowerCase() === lower) === idx
+                                );
+                              })
+                            : undefined;
+                        const matchedEvs =
+                          isOutreachMode && selectedOutreachEventIds.length > 0
+                            ? getMatchedEventsForAccount(drawerParticipant.accountId).map((m) => m.eventName)
+                            : undefined;
+                        setMessageDraft(
+                          fillTemplate(tpl.body, drawerParticipant, staffFirstName, matchedInts, matchedEvs)
+                        );
                       }}
                       className={`px-2.5 py-1 rounded-lg text-[11px] font-semibold border transition-colors cursor-pointer ${
                         selectedTemplateId === tpl.id

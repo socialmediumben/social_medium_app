@@ -30,6 +30,8 @@ import {
   CustomBubbleGroup,
   SecretBubbleConnectInput,
   SecretBubbleMutationResponse,
+  OutreachEventOption,
+  OutreachEventRegistrationsBucket,
 } from './types';
 import { calculateLevelFromXp } from './gamification';
 import { isSandboxAccount, INITIAL_SANDBOX_MEMBER } from './sandbox';
@@ -4657,6 +4659,82 @@ export async function disconnectSecretBubble(
     return {
       success: false,
       error: err?.message || 'Network error disconnecting Secret Bubble accounts.',
+    };
+  }
+}
+
+/**
+ * Fetches all Neon One events (5m server-side cached) for Outreach Reports event targeting.
+ */
+export async function fetchOutreachEvents(
+  forceRefresh = false
+): Promise<{ success: boolean; events: OutreachEventOption[]; error?: string }> {
+  try {
+    const res = await fetch(
+      `${NEON_PROXY_URL}/api/outreach/events${forceRefresh ? '?refresh=true' : ''}`,
+      { cache: 'no-store' }
+    );
+    const data = await res.json().catch(() => null);
+    if (!res.ok || !data?.success) {
+      return {
+        success: false,
+        events: [],
+        error: data?.error || `Failed to load Neon events (HTTP ${res.status}).`,
+      };
+    }
+    return {
+      success: true,
+      events: Array.isArray(data.events) ? data.events : [],
+    };
+  } catch (err: any) {
+    return {
+      success: false,
+      events: [],
+      error: err?.message || 'Network error fetching Neon events.',
+    };
+  }
+}
+
+/**
+ * Fetches event registrations (with attended flags, excluding canceled/refunded) for selected Neon event IDs.
+ */
+export async function fetchOutreachEventRegistrations(
+  eventIds: string[],
+  forceRefresh = false
+): Promise<{
+  success: boolean;
+  events: Record<string, OutreachEventRegistrationsBucket>;
+  error?: string;
+}> {
+  const cleanIds = Array.from(new Set(eventIds.map((id) => String(id || '').trim()).filter(Boolean)));
+  if (cleanIds.length === 0) {
+    return { success: true, events: {} };
+  }
+
+  try {
+    const params = new URLSearchParams({ eventIds: cleanIds.join(',') });
+    if (forceRefresh) params.set('refresh', 'true');
+    const res = await fetch(
+      `${NEON_PROXY_URL}/api/outreach/events/registrations?${params.toString()}`,
+      { cache: 'no-store' }
+    );
+    const data = await res.json().catch(() => null);
+    if (!res.ok || !data?.success) {
+      return {
+        success: false,
+        events: {},
+        error: data?.error || `Failed to load event registrations (HTTP ${res.status}).`,
+      };
+    }
+    return {
+      success: true,
+      events: data.events || {},
+    };
+  } catch (err: any) {
+    return {
+      success: false,
+      events: {},
+      error: err?.message || 'Network error fetching event registrations.',
     };
   }
 }

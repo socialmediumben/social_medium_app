@@ -591,6 +591,32 @@ export interface SecretBubbleMutationResponse {
   error?: string;
 }
 
+export interface OutreachEventOption {
+  id: string;
+  name: string;
+  startDate: string | null;
+  startDateFormatted: string;
+  endDate: string | null;
+  archived: boolean;
+  publishEvent: boolean;
+  category?: string;
+}
+
+export interface OutreachEventRegistrant {
+  accountId: string;
+  attended: boolean;
+  registrationDate: string | null;
+  registrationDateFormatted: string;
+  status: string;
+}
+
+export interface OutreachEventRegistrationsBucket {
+  eventId: string;
+  totalRegistrants: number;
+  attendedCount: number;
+  registrants: OutreachEventRegistrant[];
+}
+
 export interface RetentionParticipant {
   accountId: string;
   firstName: string;
