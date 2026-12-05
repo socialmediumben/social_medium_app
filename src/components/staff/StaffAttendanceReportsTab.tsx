@@ -43,6 +43,8 @@ import {
   Contact,
   ShieldAlert,
   Star,
+  Megaphone,
+  Target,
 } from 'lucide-react';
 import {
   MemberProfile,
@@ -63,9 +65,12 @@ import {
   saveStaffRetentionTemplates,
   resetStaffRetentionTemplates,
   addSpecialInterestOption,
+  NEON_INTEREST_OPTIONS,
 } from '@/lib/neon';
 
 type QueueTab = 'hot' | 'new' | 'lmbnt' | 'lqbnt' | 'atbnty';
+type OutreachReportTab = 'interests';
+type InterestMatchMode = 'any' | 'all';
 type VerifiedFilter = 'Known' | 'Unknown' | 'All';
 type FunnelFilter = 'All' | 'Untagged' | 'Special Interests' | 'Participant' | 'Active' | 'Leader' | 'Nope';
 type ContactsStatusFilter = 'all' | 'hot' | 'new' | 'active_checked_in' | 'lmbnt' | 'lqbnt' | 'atbnty' | 'snoozed' | 'nope' | 'never_checked_in';
@@ -120,6 +125,12 @@ function minorBadgeClasses(minor: MinorStatus): string {
 }
 
 const DEFAULT_MESSAGE_TEMPLATES: RetentionMessageTemplate[] = [
+  {
+    id: 'outreach-event-invite',
+    label: 'Event / Workshop Invite (Outreach)',
+    buckets: ['outreach'],
+    body: "Hey {FirstName}! It's {StaffName} from Social Medium Makerspace 👋 Since you're into {Interests}, I wanted to let you know about an upcoming workshop/event we're hosting that I think you'd love! Want me to send over the details?",
+  },
   {
     id: 'new-welcome',
     label: 'Welcome New Maker (New)',
@@ -202,7 +213,8 @@ function getGoogleVoiceCallUrl(rawPhone: string): string | null {
 function fillTemplate(
   templateBody: string,
   p: RetentionParticipant,
-  staffFirstName: string
+  staffFirstName: string,
+  matchedInterestsOverride?: string[]
 ): string {
   const firstName = (p.preferredName || p.firstName || p.name.split(' ')[0] || 'friend').trim();
   const lastCheckIn = p.lastCheckInSubject
@@ -210,7 +222,9 @@ function fillTemplate(
     : 'the makerspace';
   const lastDate = p.lastCheckInDateFormatted || 'your last visit';
   const combinedInterests =
-    p.specialInterests && p.specialInterests.length > 0
+    matchedInterestsOverride && matchedInterestsOverride.length > 0
+      ? matchedInterestsOverride
+      : p.specialInterests && p.specialInterests.length > 0
       ? p.specialInterests
       : p.interests || [];
   const interests =
@@ -226,9 +240,17 @@ function fillTemplate(
 
 function getDefaultTemplateForParticipant(
   p: RetentionParticipant,
-  templates: RetentionMessageTemplate[]
+  templates: RetentionMessageTemplate[],
+  isOutreachMode = false
 ): RetentionMessageTemplate {
   const list = templates.length > 0 ? templates : DEFAULT_MESSAGE_TEMPLATES;
+  if (isOutreachMode) {
+    return (
+      list.find((t) => t.id === 'outreach-event-invite') ||
+      list.find((t) => t.buckets?.includes('outreach')) ||
+      list[0]
+    );
+  }
   if (p.bucket === 'hot' && p.returnedSinceOutreach) {
     return list.find((t) => t.id === 'hot-returned') || list[0];
   }
@@ -266,7 +288,7 @@ function funnelBadgeClasses(stage: FunnelStage): string {
 
 interface StaffAttendanceReportsTabProps {
   staffMember: MemberProfile | null | undefined;
-  viewMode?: 'retention' | 'contacts';
+  viewMode?: 'retention' | 'outreach' | 'contacts';
 }
 
 export function StaffAttendanceReportsTab({
@@ -274,6 +296,8 @@ export function StaffAttendanceReportsTab({
   viewMode = 'retention',
 }: StaffAttendanceReportsTabProps) {
   const isContactsMode = viewMode === 'contacts';
+  const isOutreachMode = viewMode === 'outreach';
+  const needsAllAccounts = isContactsMode || isOutreachMode;
 
   const [participants, setParticipants] = useState<RetentionParticipant[]>([]);
   const [summary, setSummary] = useState<RetentionReportsSummary | null>(null);
@@ -286,8 +310,14 @@ export function StaffAttendanceReportsTab({
 
   // Queue & Filter State
   const [activeQueue, setActiveQueue] = useState<QueueTab>('hot');
+  const [activeOutreachReport, setActiveOutreachReport] = useState<OutreachReportTab>('interests');
+  const [selectedOutreachInterests, setSelectedOutreachInterests] = useState<string[]>([]);
+  const [interestMatchMode, setInterestMatchMode] = useState<InterestMatchMode>('any');
+  const [excludeNopeInOutreach, setExcludeNopeInOutreach] = useState<boolean>(true);
+  const [isInterestDropdownOpen, setIsInterestDropdownOpen] = useState<boolean>(false);
+  const [interestDropdownSearch, setInterestDropdownSearch] = useState<string>('');
   const [verifiedFilter, setVerifiedFilter] = useState<VerifiedFilter>(
-    isContactsMode ? 'All' : 'Known'
+    isContactsMode || isOutreachMode ? 'All' : 'Known'
   );
   const [minorFilter, setMinorFilter] = useState<MinorFilter>(
     isContactsMode ? 'all' : 'exclude_minors'
@@ -296,12 +326,15 @@ export function StaffAttendanceReportsTab({
   const [specialInterestFilter, setSpecialInterestFilter] = useState<string>('All');
   const [outreachRecencyFilter, setOutreachRecencyFilter] = useState<OutreachRecencyFilter>('all');
   const [contactsStatusFilter, setContactsStatusFilter] = useState<ContactsStatusFilter>('all');
-  const [listSort, setListSort] = useState<ListSortKey>(isContactsMode ? 'name' : 'default');
+  const [listSort, setListSort] = useState<ListSortKey>(
+    isContactsMode ? 'name' : isOutreachMode ? 'outreach_oldest' : 'default'
+  );
   const [currentPage, setCurrentPage] = useState<number>(1);
   const [searchQuery, setSearchQuery] = useState<string>('');
   const [minorOutreachConfirmed, setMinorOutreachConfirmed] = useState<boolean>(false);
 
-  // Live Neon Special Interests options (Field 132) & Mandatory Picker Modal
+  // Live Neon Interests (Field 81) & Special Interests (Field 132) options
+  const [selfInterestOptions, setSelfInterestOptions] = useState<SpecialInterestOption[]>(NEON_INTEREST_OPTIONS);
   const [specialInterestOptions, setSpecialInterestOptions] = useState<SpecialInterestOption[]>([]);
   const [specialInterestsModal, setSpecialInterestsModal] = useState<{
     participant: RetentionParticipant;
@@ -424,11 +457,15 @@ export function StaffAttendanceReportsTab({
     setLoadError(null);
 
     try {
-      const res = await fetchRetentionReports(forceRefresh, isContactsMode);
+      const res = await fetchRetentionReports(forceRefresh, needsAllAccounts);
       if (!res.success) {
         setLoadError(
           res.error ||
-            (isContactsMode ? 'Failed to load contacts.' : 'Failed to load retention reports.')
+            (isContactsMode
+              ? 'Failed to load contacts.'
+              : isOutreachMode
+              ? 'Failed to load outreach reports.'
+              : 'Failed to load retention reports.')
         );
         return;
       }
@@ -441,9 +478,12 @@ export function StaffAttendanceReportsTab({
       if (Array.isArray(res.fieldMeta?.specialInterests?.options)) {
         setSpecialInterestOptions(res.fieldMeta.specialInterests.options);
       }
+      if (Array.isArray(res.fieldMeta?.interests?.options) && res.fieldMeta.interests.options.length > 0) {
+        setSelfInterestOptions(res.fieldMeta.interests.options);
+      }
 
       // On initial load in Retention mode, if Hot Leads has 0 people, default smoothly to New or Month
-      if (!isContactsMode && !forceRefresh && res.summary && res.summary.counts.hot === 0) {
+      if (!needsAllAccounts && !forceRefresh && res.summary && res.summary.counts.hot === 0) {
         if ((res.summary.counts.new || 0) > 0) {
           setActiveQueue((prev) => (prev === 'hot' ? 'new' : prev));
         } else if (res.summary.counts.lmbnt > 0) {
@@ -456,6 +496,8 @@ export function StaffAttendanceReportsTab({
           'success',
           isContactsMode
             ? 'Contacts refreshed live from Neon One.'
+            : isOutreachMode
+            ? 'Outreach reports refreshed live from Neon One.'
             : 'Retention reports refreshed live from Neon One.'
         );
       }
@@ -464,13 +506,15 @@ export function StaffAttendanceReportsTab({
         err?.message ||
           (isContactsMode
             ? 'Unexpected error loading contacts.'
+            : isOutreachMode
+            ? 'Unexpected error loading outreach reports.'
             : 'Unexpected error loading retention reports.')
       );
     } finally {
       setIsLoading(false);
       setIsRefreshing(false);
     }
-  }, [showToast, isContactsMode]);
+  }, [showToast, isContactsMode, isOutreachMode, needsAllAccounts]);
 
   useEffect(() => {
     loadReports(false);
@@ -479,7 +523,20 @@ export function StaffAttendanceReportsTab({
   // Reset pagination whenever filters/search/sort change
   useEffect(() => {
     setCurrentPage(1);
-  }, [verifiedFilter, minorFilter, funnelFilter, specialInterestFilter, outreachRecencyFilter, contactsStatusFilter, listSort, searchQuery, activeQueue]);
+  }, [
+    verifiedFilter,
+    minorFilter,
+    funnelFilter,
+    specialInterestFilter,
+    outreachRecencyFilter,
+    contactsStatusFilter,
+    selectedOutreachInterests,
+    interestMatchMode,
+    excludeNopeInOutreach,
+    listSort,
+    searchQuery,
+    activeQueue,
+  ]);
 
   // Helper to apply an updated participant from server response into local state
   const applyServerUpdate = useCallback(
@@ -494,7 +551,7 @@ export function StaffAttendanceReportsTab({
       if (updatedParticipant) {
         setParticipants((prev) => {
           if (
-            !isContactsMode &&
+            !needsAllAccounts &&
             (updatedParticipant.bucket === 'active' ||
               updatedParticipant.bucket === 'snoozed' ||
               updatedParticipant.bucket === 'nope')
@@ -509,7 +566,7 @@ export function StaffAttendanceReportsTab({
         });
       }
     },
-    [isContactsMode]
+    [needsAllAccounts]
   );
 
   // Generic quick inline update handler
@@ -640,10 +697,23 @@ export function StaffAttendanceReportsTab({
 
   // Open Outreach Drawer for a participant
   const openDrawer = (participant: RetentionParticipant) => {
-    const defaultTpl = getDefaultTemplateForParticipant(participant, templates);
+    const defaultTpl = getDefaultTemplateForParticipant(participant, templates, isOutreachMode);
+    const matchedInterests =
+      isOutreachMode && selectedOutreachInterests.length > 0
+        ? [
+            ...(participant.specialInterests || []),
+            ...(participant.interests || []),
+          ].filter((item, idx, arr) => {
+            const lower = item.toLowerCase();
+            return (
+              selectedOutreachInterests.some((sel) => sel.toLowerCase() === lower) &&
+              arr.findIndex((x) => x.toLowerCase() === lower) === idx
+            );
+          })
+        : undefined;
     setDrawerParticipantId(participant.accountId);
     setSelectedTemplateId(defaultTpl.id);
-    setMessageDraft(fillTemplate(defaultTpl.body, participant, staffFirstName));
+    setMessageDraft(fillTemplate(defaultTpl.body, participant, staffFirstName, matchedInterests));
     setDrawerStaffNotesDraft(participant.staffNotes || '');
     setOutreachChannel(participant.phone ? 'text' : 'email');
     setOutreachNote('');
@@ -780,7 +850,7 @@ export function StaffAttendanceReportsTab({
         staffNotes: notesChanged ? drawerStaffNotesDraft.trim() : undefined,
         staffName: staffDisplayName,
         staffSystemUserId,
-        reportSource: drawerParticipant.bucket,
+        reportSource: isOutreachMode ? 'outreach_interests' : drawerParticipant.bucket,
       };
 
       let toastMsg = '';
@@ -821,7 +891,7 @@ export function StaffAttendanceReportsTab({
 
       // Close drawer if the participant moved out of the current queue (in Retention mode)
       if (
-        !isContactsMode &&
+        !needsAllAccounts &&
         (outcome === 'cold' ||
           outcome === 'nope' ||
           outcome === 'clear_hot' ||
@@ -875,8 +945,82 @@ export function StaffAttendanceReportsTab({
     return counts;
   }, [ageFilteredParticipants]);
 
-  // Participants in the currently selected queue (or full directory in Contacts mode)
+  // Deduplicated combined Interests (Field 81 Self-Selected + Field 132 Staff-Selected Special Interests)
+  const combinedInterestOptions = useMemo(() => {
+    const map = new Map<
+      string,
+      { name: string; inSelf: boolean; inSpecial: boolean; count: number }
+    >();
+
+    const upsert = (rawName: string, source: 'self' | 'special') => {
+      const clean = rawName.trim();
+      if (!clean) return;
+      const key = clean.toLowerCase();
+      const existing = map.get(key);
+      if (existing) {
+        if (source === 'self') existing.inSelf = true;
+        if (source === 'special') existing.inSpecial = true;
+      } else {
+        map.set(key, {
+          name: clean,
+          inSelf: source === 'self',
+          inSpecial: source === 'special',
+          count: 0,
+        });
+      }
+    };
+
+    for (const opt of selfInterestOptions) upsert(opt.name, 'self');
+    for (const opt of specialInterestOptions) upsert(opt.name, 'special');
+
+    // Count matching accounts (respecting current Minor filter & Exclude Nope toggle)
+    for (const p of ageFilteredParticipants) {
+      if (excludeNopeInOutreach && p.funnelStage === 'Nope') continue;
+      const seenForPerson = new Set<string>();
+      for (const s of p.interests || []) {
+        const clean = s.trim();
+        if (!clean) continue;
+        upsert(clean, 'self');
+        seenForPerson.add(clean.toLowerCase());
+      }
+      for (const s of p.specialInterests || []) {
+        const clean = s.trim();
+        if (!clean) continue;
+        upsert(clean, 'special');
+        seenForPerson.add(clean.toLowerCase());
+      }
+      for (const k of seenForPerson) {
+        const entry = map.get(k);
+        if (entry) entry.count++;
+      }
+    }
+
+    return Array.from(map.values()).sort((a, b) => a.name.localeCompare(b.name));
+  }, [selfInterestOptions, specialInterestOptions, ageFilteredParticipants, excludeNopeInOutreach]);
+
+  const filteredDropdownInterestOptions = useMemo(() => {
+    const q = interestDropdownSearch.trim().toLowerCase();
+    if (!q) return combinedInterestOptions;
+    return combinedInterestOptions.filter((opt) => opt.name.toLowerCase().includes(q));
+  }, [combinedInterestOptions, interestDropdownSearch]);
+
+  // Participants in the currently selected queue (or Outreach Interests match, or full Contacts directory)
   const queueParticipants = useMemo(() => {
+    if (isOutreachMode) {
+      if (selectedOutreachInterests.length === 0) return [];
+      const selectedLower = selectedOutreachInterests.map((s) => s.toLowerCase());
+      return ageFilteredParticipants.filter((p) => {
+        if (excludeNopeInOutreach && p.funnelStage === 'Nope') return false;
+        const personInterests = new Set<string>([
+          ...(p.interests || []).map((s) => s.trim().toLowerCase()),
+          ...(p.specialInterests || []).map((s) => s.trim().toLowerCase()),
+        ]);
+        if (interestMatchMode === 'all') {
+          return selectedLower.every((sel) => personInterests.has(sel));
+        }
+        return selectedLower.some((sel) => personInterests.has(sel));
+      });
+    }
     if (isContactsMode) {
       if (contactsStatusFilter === 'all') return ageFilteredParticipants;
       return ageFilteredParticipants.filter((p) => {
@@ -890,7 +1034,16 @@ export function StaffAttendanceReportsTab({
       });
     }
     return ageFilteredParticipants.filter((p) => p.bucket === activeQueue);
-  }, [ageFilteredParticipants, isContactsMode, contactsStatusFilter, activeQueue]);
+  }, [
+    ageFilteredParticipants,
+    isOutreachMode,
+    selectedOutreachInterests,
+    interestMatchMode,
+    excludeNopeInOutreach,
+    isContactsMode,
+    contactsStatusFilter,
+    activeQueue,
+  ]);
 
   const queueVerifiedCounts = useMemo(() => {
     let known = 0;
@@ -984,15 +1137,15 @@ export function StaffAttendanceReportsTab({
     });
   }, [queueParticipants, verifiedFilter, funnelFilter, specialInterestFilter, outreachRecencyFilter, searchQuery, listSort]);
 
-  const totalPages = isContactsMode
+  const totalPages = needsAllAccounts
     ? Math.max(1, Math.ceil(filteredParticipants.length / CONTACTS_PAGE_SIZE))
     : 1;
   const safePage = Math.min(currentPage, totalPages);
   const displayedParticipants = useMemo(() => {
-    if (!isContactsMode) return filteredParticipants;
+    if (!needsAllAccounts) return filteredParticipants;
     const start = (safePage - 1) * CONTACTS_PAGE_SIZE;
     return filteredParticipants.slice(start, start + CONTACTS_PAGE_SIZE);
-  }, [filteredParticipants, isContactsMode, safePage]);
+  }, [filteredParticipants, needsAllAccounts, safePage]);
 
   const queueMeta: Record<
     QueueTab,
@@ -1032,6 +1185,8 @@ export function StaffAttendanceReportsTab({
         className={`p-5 rounded-2xl text-white shadow-sm flex flex-col lg:flex-row lg:items-center justify-between gap-4 ${
           isContactsMode
             ? 'bg-gradient-to-r from-stone-900 via-stone-900 to-teal-950'
+            : isOutreachMode
+            ? 'bg-gradient-to-r from-stone-900 via-stone-900 to-violet-950'
             : 'bg-gradient-to-r from-stone-900 via-stone-900 to-indigo-950'
         }`}
       >
@@ -1041,22 +1196,42 @@ export function StaffAttendanceReportsTab({
               className={`w-8 h-8 rounded-xl border flex items-center justify-center ${
                 isContactsMode
                   ? 'bg-teal-500/20 text-teal-300 border-teal-400/30'
+                  : isOutreachMode
+                  ? 'bg-violet-500/20 text-violet-300 border-violet-400/30'
                   : 'bg-rose-500/20 text-rose-300 border-rose-400/30'
               }`}
             >
-              {isContactsMode ? <Contact className="w-4 h-4" /> : <Flame className="w-4 h-4" />}
+              {isContactsMode ? (
+                <Contact className="w-4 h-4" />
+              ) : isOutreachMode ? (
+                <Megaphone className="w-4 h-4" />
+              ) : (
+                <Flame className="w-4 h-4" />
+              )}
             </span>
             <h2 className="font-fredoka text-xl sm:text-2xl font-bold tracking-tight">
-              {isContactsMode ? 'Contacts' : 'Retention Reports'}
+              {isContactsMode
+                ? 'Contacts'
+                : isOutreachMode
+                ? 'Outreach Reports'
+                : 'Retention Reports'}
             </h2>
             <span className="px-2.5 py-0.5 rounded-full bg-emerald-500/20 border border-emerald-400/30 text-emerald-200 font-mono text-[10px] font-bold uppercase tracking-wider">
-              {isContactsMode ? 'All Neon Accounts' : 'Check-Ins Funnel'}
+              {isContactsMode
+                ? 'All Neon Accounts'
+                : isOutreachMode
+                ? 'Event & Topic Outreach'
+                : 'Check-Ins Funnel'}
             </span>
           </div>
           <p className="text-xs sm:text-sm text-stone-300 max-w-2xl">
             {isContactsMode ? (
               <>
                 Complete searchable directory of all <strong>Neon One Individual Accounts</strong> — view check-ins, recent staff activities, notes, funnel stages, and reach out via <strong>Google Voice</strong>.
+              </>
+            ) : isOutreachMode ? (
+              <>
+                Target community members for upcoming workshops and events by combining self-selected <strong>Interests</strong> and staff-selected <strong>Special Interests</strong>, then reach out via <strong>Google Voice</strong>.
               </>
             ) : (
               <>
@@ -1076,6 +1251,15 @@ export function StaffAttendanceReportsTab({
                   <span>{summary.counts.active} Active Makers</span>
                   <span>•</span>
                   <span>{summary.actionableTotal} In Retention Queues</span>
+                </>
+              ) : isOutreachMode ? (
+                <>
+                  <span className="flex items-center gap-1">
+                    <Target className="w-3.5 h-3.5 text-violet-300" />
+                    {combinedInterestOptions.length} Combined Interests Available
+                  </span>
+                  <span>•</span>
+                  <span>{summary.totalAccounts ?? participants.length} Searchable Accounts</span>
                 </>
               ) : (
                 <>
@@ -1163,7 +1347,7 @@ export function StaffAttendanceReportsTab({
       )}
 
       {/* Priority Queue Tabs (Retention Reports mode only) */}
-      {!isContactsMode && (
+      {!needsAllAccounts && (
       <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-2.5">
         <button
           type="button"
@@ -1310,9 +1494,246 @@ export function StaffAttendanceReportsTab({
       </div>
       )}
 
+      {/* Outreach Reports Selector & Combined Interests Picker (Outreach mode only) */}
+      {isOutreachMode && (
+        <div className="space-y-4">
+          {/* Extensible Report Type Switcher */}
+          <div className="flex flex-wrap items-center gap-2.5">
+            <button
+              type="button"
+              onClick={() => setActiveOutreachReport('interests')}
+              className={`px-4 py-3 rounded-2xl border text-left transition-all cursor-pointer flex items-center gap-3 ${
+                activeOutreachReport === 'interests'
+                  ? 'bg-violet-600 text-white border-violet-600 shadow-md ring-2 ring-violet-200'
+                  : 'bg-white hover:bg-violet-50/50 text-stone-800 border-stone-200'
+              }`}
+            >
+              <Target
+                className={`w-5 h-5 ${
+                  activeOutreachReport === 'interests' ? 'text-violet-200' : 'text-violet-600'
+                }`}
+              />
+              <div>
+                <div className="text-xs sm:text-sm font-bold flex items-center gap-2">
+                  <span>Interests Report</span>
+                  {selectedOutreachInterests.length > 0 && (
+                    <span className="px-2 py-0.5 rounded-full bg-white/20 text-white text-[11px] font-mono font-black">
+                      {filteredParticipants.length} matches
+                    </span>
+                  )}
+                </div>
+                <p
+                  className={`text-[11px] ${
+                    activeOutreachReport === 'interests' ? 'text-violet-100' : 'text-stone-500'
+                  }`}
+                >
+                  Combines self-selected Interests &amp; staff Special Interests
+                </p>
+              </div>
+            </button>
+          </div>
+
+          {/* Combined Deduplicated Multi-Select Interests Bar */}
+          {activeOutreachReport === 'interests' && (
+            <div className="p-4 rounded-2xl bg-white border border-violet-200 shadow-2xs space-y-3">
+              <div className="flex flex-col md:flex-row md:items-center justify-between gap-3">
+                <div>
+                  <h3 className="font-fredoka font-bold text-base text-stone-900 flex items-center gap-2">
+                    <Target className="w-4 h-4 text-violet-600" />
+                    <span>Pick One or More Interests</span>
+                  </h3>
+                  <p className="text-xs text-stone-500">
+                    Deduplicated list from both <strong>Interests</strong> (self-selected) and <strong>Special Interests</strong> (staff-selected). Example: pick <em>Electronics</em> + <em>Puppets</em> for an Animatronics Workshop.
+                  </p>
+                </div>
+
+                <div className="flex flex-wrap items-center gap-2 shrink-0">
+                  {/* Any (OR) vs All (AND) Toggle */}
+                  <div className="inline-flex items-center p-1 rounded-xl bg-stone-100 border border-stone-200">
+                    <button
+                      type="button"
+                      onClick={() => setInterestMatchMode('any')}
+                      className={`px-2.5 py-1 rounded-lg text-xs font-bold cursor-pointer transition-all ${
+                        interestMatchMode === 'any'
+                          ? 'bg-white text-violet-800 shadow-xs'
+                          : 'text-stone-600 hover:text-stone-900'
+                      }`}
+                    >
+                      Match Any (OR)
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setInterestMatchMode('all')}
+                      className={`px-2.5 py-1 rounded-lg text-xs font-bold cursor-pointer transition-all ${
+                        interestMatchMode === 'all'
+                          ? 'bg-white text-violet-800 shadow-xs'
+                          : 'text-stone-600 hover:text-stone-900'
+                      }`}
+                    >
+                      Match All (AND)
+                    </button>
+                  </div>
+
+                  {/* Exclude Nope Checkbox Pill */}
+                  <label className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl bg-stone-100 border border-stone-200 text-xs font-semibold text-stone-700 cursor-pointer select-none">
+                    <input
+                      type="checkbox"
+                      checked={excludeNopeInOutreach}
+                      onChange={(e) => setExcludeNopeInOutreach(e.target.checked)}
+                      className="rounded border-stone-300 text-violet-600 focus:ring-violet-500 cursor-pointer"
+                    />
+                    <span>Exclude Nope</span>
+                  </label>
+                </div>
+              </div>
+
+              {/* Multi-Select Dropdown Trigger + Selected Chips */}
+              <div className="relative">
+                <div className="flex flex-wrap items-center gap-2 p-2.5 rounded-xl border border-stone-300 bg-stone-50/70 focus-within:bg-white focus-within:ring-2 focus-within:ring-violet-500/30">
+                  {selectedOutreachInterests.map((sel) => (
+                    <span
+                      key={sel}
+                      className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-violet-600 text-white text-xs font-bold shadow-2xs"
+                    >
+                      <span>{sel}</span>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setSelectedOutreachInterests((prev) =>
+                            prev.filter((item) => item.toLowerCase() !== sel.toLowerCase())
+                          )
+                        }
+                        className="hover:bg-white/20 rounded p-0.5 cursor-pointer"
+                        aria-label={`Remove ${sel}`}
+                      >
+                        <X className="w-3 h-3" />
+                      </button>
+                    </span>
+                  ))}
+
+                  <button
+                    type="button"
+                    onClick={() => setIsInterestDropdownOpen((o) => !o)}
+                    className="flex-1 min-w-[200px] text-left px-2 py-1 text-xs sm:text-sm text-stone-500 hover:text-stone-800 flex items-center justify-between gap-2 cursor-pointer"
+                  >
+                    <span>
+                      {selectedOutreachInterests.length === 0
+                        ? 'Click to pick interests (e.g. Electronics, Puppets, Cosplay)...'
+                        : 'Add more interests...'}
+                    </span>
+                    {isInterestDropdownOpen ? (
+                      <ChevronUp className="w-4 h-4 text-stone-400 shrink-0" />
+                    ) : (
+                      <ChevronDown className="w-4 h-4 text-stone-400 shrink-0" />
+                    )}
+                  </button>
+
+                  {selectedOutreachInterests.length > 0 && (
+                    <button
+                      type="button"
+                      onClick={() => setSelectedOutreachInterests([])}
+                      className="px-2.5 py-1 rounded-lg bg-stone-200 hover:bg-stone-300 text-stone-700 text-xs font-bold cursor-pointer"
+                    >
+                      Clear All
+                    </button>
+                  )}
+                </div>
+
+                {/* Dropdown Panel */}
+                {isInterestDropdownOpen && (
+                  <div className="mt-2 rounded-2xl bg-white border border-stone-200 shadow-xl p-3 space-y-2.5 z-30">
+                    <div className="flex items-center justify-between gap-2">
+                      <div className="relative flex-1">
+                        <Search className="w-3.5 h-3.5 text-stone-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+                        <input
+                          type="text"
+                          value={interestDropdownSearch}
+                          onChange={(e) => setInterestDropdownSearch(e.target.value)}
+                          placeholder="Filter interests..."
+                          className="w-full pl-8 pr-3 py-1.5 rounded-lg border border-stone-200 text-xs text-stone-800 focus:outline-none focus:ring-2 focus:ring-violet-500/30"
+                        />
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => setIsInterestDropdownOpen(false)}
+                        className="px-3 py-1.5 rounded-lg bg-violet-600 hover:bg-violet-700 text-white text-xs font-bold cursor-pointer"
+                      >
+                        Done
+                      </button>
+                    </div>
+
+                    <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-1.5 max-h-64 overflow-y-auto pr-1">
+                      {filteredDropdownInterestOptions.map((opt) => {
+                        const isChecked = selectedOutreachInterests.some(
+                          (s) => s.toLowerCase() === opt.name.toLowerCase()
+                        );
+                        const sourceLabel =
+                          opt.inSelf && opt.inSpecial
+                            ? 'Both'
+                            : opt.inSpecial
+                            ? 'Staff ⭐'
+                            : 'Self';
+
+                        return (
+                          <button
+                            key={opt.name}
+                            type="button"
+                            onClick={() => {
+                              setSelectedOutreachInterests((prev) =>
+                                isChecked
+                                  ? prev.filter((s) => s.toLowerCase() !== opt.name.toLowerCase())
+                                  : [...prev, opt.name]
+                              );
+                            }}
+                            className={`px-2.5 py-2 rounded-xl border text-left text-xs transition-all cursor-pointer flex items-center justify-between gap-2 ${
+                              isChecked
+                                ? 'bg-violet-50 border-violet-400 text-violet-950 font-bold ring-1 ring-violet-200'
+                                : 'bg-stone-50/70 hover:bg-stone-100 border-stone-200 text-stone-700'
+                            }`}
+                          >
+                            <div className="flex items-center gap-2 min-w-0">
+                              <span
+                                className={`w-4 h-4 rounded flex items-center justify-center shrink-0 border ${
+                                  isChecked
+                                    ? 'bg-violet-600 border-violet-600 text-white'
+                                    : 'bg-white border-stone-300'
+                                }`}
+                              >
+                                {isChecked && <Check className="w-3 h-3 stroke-[3]" />}
+                              </span>
+                              <span className="truncate">{opt.name}</span>
+                            </div>
+                            <div className="flex items-center gap-1 shrink-0">
+                              <span
+                                className={`px-1.5 py-0.2 rounded text-[9px] font-bold uppercase ${
+                                  opt.inSelf && opt.inSpecial
+                                    ? 'bg-indigo-100 text-indigo-700'
+                                    : opt.inSpecial
+                                    ? 'bg-amber-100 text-amber-800'
+                                    : 'bg-stone-200/80 text-stone-600'
+                                }`}
+                              >
+                                {sourceLabel}
+                              </span>
+                              <span className="font-mono text-[10px] text-stone-500 min-w-[20px] text-right">
+                                {opt.count}
+                              </span>
+                            </div>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+                )}
+              </div>
+            </div>
+          )}
+        </div>
+      )}
+
       {/* Queue Context Strip + Filter Bar */}
       <div className="p-4 rounded-2xl bg-white border border-stone-200 shadow-2xs space-y-3.5">
-        {!isContactsMode && (
+        {!needsAllAccounts && (
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 pb-3 border-b border-stone-100">
             <div>
               <h3 className="font-fredoka font-bold text-base text-stone-900">
@@ -1331,7 +1752,7 @@ export function StaffAttendanceReportsTab({
         <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
           <div className="flex flex-wrap items-center gap-2">
             <div className="inline-flex items-center p-1 rounded-xl bg-stone-100 border border-stone-200">
-              {(isContactsMode
+              {(needsAllAccounts
                 ? ([
                     { id: 'All', label: 'All', count: queueVerifiedCounts.all },
                     { id: 'Known', label: 'Known', count: queueVerifiedCounts.known },
@@ -1470,11 +1891,11 @@ export function StaffAttendanceReportsTab({
               onChange={(e) => setListSort(e.target.value as ListSortKey)}
               className="px-3 py-2 rounded-xl border border-stone-200 bg-white text-xs font-semibold text-stone-700 focus:outline-none focus:ring-2 focus:ring-indigo-500/30 cursor-pointer"
             >
-              {!isContactsMode && <option value="default">Sort: Queue Default</option>}
+              {!needsAllAccounts && <option value="default">Sort: Queue Default</option>}
               <option value="outreach_oldest">Sort: Never / Oldest Reach Out</option>
               <option value="outreach_newest">Sort: Most Recent Reach Out</option>
               <option value="recent_checkin">Sort: Recent Check-In</option>
-              {isContactsMode && <option value="most_checkins">Sort: Most Check-Ins</option>}
+              {needsAllAccounts && <option value="most_checkins">Sort: Most Check-Ins</option>}
               <option value="name">Sort: Name (A–Z)</option>
             </select>
           </div>
@@ -1508,6 +1929,8 @@ export function StaffAttendanceReportsTab({
           <p className="font-fredoka font-bold text-stone-800 text-lg">
             {isContactsMode
               ? 'Loading All Neon One Contacts...'
+              : isOutreachMode
+              ? 'Loading Neon One Interests & Contacts...'
               : 'Building Retention Reports from Neon One...'}
           </p>
           <p className="text-xs text-stone-500 max-w-md mx-auto">
@@ -1518,7 +1941,11 @@ export function StaffAttendanceReportsTab({
         <div className="p-8 rounded-2xl bg-rose-50 border border-rose-200 text-center space-y-3">
           <AlertTriangle className="w-8 h-8 text-rose-600 mx-auto" />
           <h3 className="font-fredoka font-bold text-rose-900 text-lg">
-            {isContactsMode ? 'Could Not Load Contacts' : 'Could Not Load Retention Reports'}
+            {isContactsMode
+              ? 'Could Not Load Contacts'
+              : isOutreachMode
+              ? 'Could Not Load Outreach Reports'
+              : 'Could Not Load Retention Reports'}
           </h3>
           <p className="text-xs sm:text-sm text-rose-800 max-w-lg mx-auto">{loadError}</p>
           <button
@@ -1530,25 +1957,59 @@ export function StaffAttendanceReportsTab({
             Try Again
           </button>
         </div>
+      ) : isOutreachMode && selectedOutreachInterests.length === 0 ? (
+        <div className="p-8 rounded-2xl bg-white border border-violet-200 text-center space-y-4">
+          <div className="w-12 h-12 rounded-2xl bg-violet-100 text-violet-700 flex items-center justify-center mx-auto">
+            <Target className="w-6 h-6" />
+          </div>
+          <div className="space-y-1">
+            <h3 className="font-fredoka font-bold text-stone-900 text-lg">
+              Choose Interests to Build Your Outreach List
+            </h3>
+            <p className="text-xs sm:text-sm text-stone-500 max-w-lg mx-auto">
+              Click one or more interests below (or use the dropdown above) to pull everyone who selected them in Neon One <strong>Interests</strong> or <strong>Special Interests</strong>.
+            </p>
+          </div>
+          <div className="flex flex-wrap items-center justify-center gap-2 max-w-3xl mx-auto pt-1">
+            {combinedInterestOptions.map((opt) => (
+              <button
+                key={opt.name}
+                type="button"
+                onClick={() => setSelectedOutreachInterests((prev) => [...prev, opt.name])}
+                className="px-3 py-1.5 rounded-xl bg-stone-50 hover:bg-violet-50 border border-stone-200 hover:border-violet-300 text-xs font-bold text-stone-700 hover:text-violet-900 inline-flex items-center gap-1.5 transition-colors cursor-pointer"
+              >
+                {opt.inSpecial && !opt.inSelf && (
+                  <Star className="w-3 h-3 fill-amber-400 text-amber-500" />
+                )}
+                <span>{opt.name}</span>
+                <span className="px-1.5 py-0.2 rounded-full bg-white border border-stone-200 text-[10px] font-mono text-stone-500">
+                  {opt.count}
+                </span>
+              </button>
+            ))}
+          </div>
+        </div>
       ) : filteredParticipants.length === 0 ? (
         <div className="p-10 rounded-2xl bg-white border border-stone-200 text-center space-y-2.5">
           <Sparkles className="w-8 h-8 text-stone-400 mx-auto" />
           <h3 className="font-fredoka font-bold text-stone-800 text-lg">
             {isContactsMode
               ? 'No matching contacts found'
+              : isOutreachMode
+              ? 'No contacts match those interests & filters'
               : `No matching participants in ${queueMeta[activeQueue].label}`}
           </h3>
           <p className="text-xs text-stone-500 max-w-md mx-auto">
-            {!isContactsMode && verifiedFilter === 'Known' && queueVerifiedCounts.unknown > 0 ? (
+            {!needsAllAccounts && verifiedFilter === 'Known' && queueVerifiedCounts.unknown > 0 ? (
               <>
                 You are currently viewing <strong>Known Only</strong>, and there are{' '}
                 <strong>{queueVerifiedCounts.unknown} Unknown</strong> participants in this queue waiting to be triaged.
               </>
             ) : (
-              'Try adjusting your search query or filters.'
+              'Try adjusting your search query, interest match mode (Any vs All), or filters.'
             )}
           </p>
-          {!isContactsMode && verifiedFilter === 'Known' && queueVerifiedCounts.unknown > 0 && (
+          {!needsAllAccounts && verifiedFilter === 'Known' && queueVerifiedCounts.unknown > 0 && (
             <button
               type="button"
               onClick={() => setVerifiedFilter('Unknown')}
@@ -1562,7 +2023,7 @@ export function StaffAttendanceReportsTab({
         <div className="space-y-2.5">
           <div className="flex flex-wrap items-center justify-between gap-2 px-1 text-xs text-stone-500">
             <span>
-              {isContactsMode ? (
+              {needsAllAccounts ? (
                 <>
                   Showing{' '}
                   <strong className="text-stone-800">
@@ -1580,7 +2041,7 @@ export function StaffAttendanceReportsTab({
               )}
             </span>
 
-            {isContactsMode && totalPages > 1 ? (
+            {needsAllAccounts && totalPages > 1 ? (
               <div className="inline-flex items-center gap-1.5">
                 <button
                   type="button"
@@ -1652,8 +2113,8 @@ export function StaffAttendanceReportsTab({
                         </span>
                       )}
 
-                      {/* Queue Status Pill in full Contacts directory mode */}
-                      {isContactsMode && (
+                      {/* Queue Status Pill in full Contacts & Outreach directory modes */}
+                      {needsAllAccounts && (
                         <span
                           className={`px-2 py-0.5 rounded-full text-[10px] font-bold border ${
                             p.bucket === 'hot'
@@ -1782,6 +2243,44 @@ export function StaffAttendanceReportsTab({
                         </button>
                       )}
                     </div>
+
+                    {/* Matched Interests Highlight Row in Outreach Reports mode */}
+                    {isOutreachMode && selectedOutreachInterests.length > 0 && (
+                      <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
+                        {selectedOutreachInterests
+                          .filter((sel) => {
+                            const lower = sel.toLowerCase();
+                            return (
+                              (p.interests || []).some((x) => x.toLowerCase() === lower) ||
+                              (p.specialInterests || []).some((x) => x.toLowerCase() === lower)
+                            );
+                          })
+                          .map((matched) => {
+                            const lower = matched.toLowerCase();
+                            const inSelf = (p.interests || []).some((x) => x.toLowerCase() === lower);
+                            const inSpec = (p.specialInterests || []).some((x) => x.toLowerCase() === lower);
+                            return (
+                              <span
+                                key={matched}
+                                className="px-2 py-0.5 rounded-full bg-violet-100 text-violet-900 border border-violet-300 text-[10px] font-extrabold inline-flex items-center gap-1"
+                                title={
+                                  inSelf && inSpec
+                                    ? 'In both Interests & Special Interests'
+                                    : inSpec
+                                    ? 'Staff-selected Special Interest'
+                                    : 'Self-selected Interest'
+                                }
+                              >
+                                <Target className="w-2.5 h-2.5 text-violet-600" />
+                                <span>{matched}</span>
+                                <span className="text-[9px] font-semibold text-violet-600">
+                                  {inSelf && inSpec ? '(Both)' : inSpec ? '(Staff)' : '(Self)'}
+                                </span>
+                              </span>
+                            );
+                          })}
+                      </div>
+                    )}
 
                     {/* Special Interests Pills (if Funnel Stage = Special Interests or any Special Interests tagged) */}
                     {(p.funnelStage === 'Special Interests' || (p.specialInterests && p.specialInterests.length > 0)) && (
@@ -2232,7 +2731,7 @@ export function StaffAttendanceReportsTab({
             );
           })}
 
-          {isContactsMode && totalPages > 1 && (
+          {needsAllAccounts && totalPages > 1 && (
             <div className="pt-2 flex items-center justify-between gap-2 px-1 text-xs text-stone-600">
               <span>
                 Page <strong>{safePage}</strong> of <strong>{totalPages}</strong> ({filteredParticipants.length} contacts)

@@ -1,4 +1,4 @@
-export const APP_VERSION = '5.3.0';
+export const APP_VERSION = '5.4.0';
 
 export interface ChangelogRelease {
   version: string;
@@ -8,6 +8,17 @@ export interface ChangelogRelease {
 }
 
 export const CHANGELOG: ChangelogRelease[] = [
+  {
+    version: '5.4.0',
+    date: '2026-12-05',
+    title: 'New Staff Operations "Outreach Reports" Tab with Combined Interests Report',
+    changes: [
+      'New Outreach Reports Tab (/staff?tab=outreach): Added a dedicated Outreach Reports workspace under Staff Operations built with the same inline controls, Minor safety guardrails, Staff Notes, Recent Staff Activities, and Google Voice Outreach Drawer as Retention Reports.',
+      'Combined Deduplicated "Interests Report": Pick one or more interests from a single searchable multi-select dropdown that deduplicates and combines Neon One\'s self-selected "Interests" (Field 81) and staff-selected "Special Interests" (Field 132), showing live match counts and source badges (Self / Staff / Both).',
+      'Event & Workshop Targeting: Supports Match Any (OR) — ideal for finding everyone interested in e.g. Electronics OR Puppets for an Animatronics Workshop — as well as Match All (AND), Exclude Nope, Hide Minors by default, and Reach-Out recency filtering.',
+      'Tailored Event Invite Template: Added an "Event / Workshop Invite" starter mail-merge template that auto-fills {Interests} with each person\'s matched interests and logs outreach as "Retention Outreach: Event Outreach (Interests)" in Neon One.',
+    ],
+  },
   {
     version: '5.3.0',
     date: '2026-12-05',

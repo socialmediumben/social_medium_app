@@ -12,6 +12,7 @@ import {
   Award,
   Flame,
   Contact,
+  Megaphone,
 } from 'lucide-react';
 import Link from 'next/link';
 import { StaffDashboardTab } from '@/components/staff/StaffDashboardTab';
@@ -20,10 +21,11 @@ import { StaffCertificationRequestsTab } from '@/components/staff/StaffCertifica
 import { StaffAttendanceReportsTab } from '@/components/staff/StaffAttendanceReportsTab';
 import { getPendingCertificationRequestsCount } from '@/lib/certifications';
 
-type StaffTabKey = 'dashboard' | 'retention' | 'contacts' | 'activity' | 'cert-requests';
+type StaffTabKey = 'dashboard' | 'retention' | 'outreach' | 'contacts' | 'activity' | 'cert-requests';
 
 function resolveTabParam(param: string | null): StaffTabKey {
   if (param === 'retention' || param === 'attendance') return 'retention';
+  if (param === 'outreach') return 'outreach';
   if (param === 'contacts') return 'contacts';
   if (param === 'activity') return 'activity';
   if (param === 'cert-requests') return 'cert-requests';
@@ -128,6 +130,8 @@ function StaffPageContent() {
               ? 'View live event attendance, check-in trends, and member activity ledger.'
               : activeTab === 'retention'
               ? 'Work through rolling check-in retention queues, track Hot/Cold leads, and reach out via Google Voice.'
+              : activeTab === 'outreach'
+              ? 'Find community members by Interests & Special Interests to invite them to upcoming workshops and events.'
               : activeTab === 'contacts'
               ? 'Browse and search every Neon One contact with check-ins, staff notes, recent activities, and Google Voice outreach.'
               : activeTab === 'activity'
@@ -162,6 +166,19 @@ function StaffPageContent() {
           >
             <Flame className={`w-4 h-4 ${activeTab === 'retention' ? 'text-amber-300' : 'text-rose-500'}`} />
             <span>Retention Reports</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => handleTabChange('outreach')}
+            className={`px-3.5 py-2 rounded-xl text-xs sm:text-sm font-bold flex items-center gap-2 transition-all cursor-pointer ${
+              activeTab === 'outreach'
+                ? 'bg-violet-600 text-white shadow-sm'
+                : 'text-stone-600 hover:text-stone-900'
+            }`}
+          >
+            <Megaphone className={`w-4 h-4 ${activeTab === 'outreach' ? 'text-violet-200' : 'text-violet-600'}`} />
+            <span>Outreach Reports</span>
           </button>
 
           <button
@@ -215,6 +232,8 @@ function StaffPageContent() {
         <StaffDashboardTab />
       ) : activeTab === 'retention' ? (
         <StaffAttendanceReportsTab key="retention" staffMember={member} viewMode="retention" />
+      ) : activeTab === 'outreach' ? (
+        <StaffAttendanceReportsTab key="outreach" staffMember={member} viewMode="outreach" />
       ) : activeTab === 'contacts' ? (
         <StaffAttendanceReportsTab key="contacts" staffMember={member} viewMode="contacts" />
       ) : activeTab === 'activity' ? (
