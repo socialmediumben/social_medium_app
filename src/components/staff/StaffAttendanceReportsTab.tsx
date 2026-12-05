@@ -45,6 +45,9 @@ import {
   Star,
   Megaphone,
   Target,
+  Eye,
+  EyeOff,
+  Tag,
 } from 'lucide-react';
 import {
   MemberProfile,
@@ -76,8 +79,77 @@ type FunnelFilter = 'All' | 'Untagged' | 'Special Interests' | 'Participant' | '
 type ContactsStatusFilter = 'all' | 'hot' | 'new' | 'active_checked_in' | 'lmbnt' | 'lqbnt' | 'atbnty' | 'snoozed' | 'nope' | 'never_checked_in';
 type MinorFilter = 'exclude_minors' | 'adults_only' | 'all' | 'minors_only' | 'minor_unknown';
 type OutreachRecencyFilter = 'all' | 'hide_7d' | 'hide_14d' | 'hide_30d' | 'never' | 'contacted';
-type ListSortKey = 'default' | 'name' | 'outreach_oldest' | 'outreach_newest' | 'recent_checkin' | 'most_checkins';
+type ListSortKey =
+  | 'default'
+  | 'name'
+  | 'outreach_oldest'
+  | 'outreach_newest'
+  | 'recent_checkin'
+  | 'most_checkins'
+  | 'interests_most'
+  | 'interests_az';
 type OutreachChannel = 'text' | 'call' | 'email' | 'in_person';
+
+type PreviewFieldKey =
+  | 'verified'
+  | 'funnelStage'
+  | 'minor'
+  | 'interests'
+  | 'specialInterests'
+  | 'notes'
+  | 'photoAlbum'
+  | 'outreachActivity';
+
+const DEFAULT_PREVIEW_FIELDS: Record<PreviewFieldKey, boolean> = {
+  verified: true,
+  funnelStage: true,
+  minor: true,
+  interests: false,
+  specialInterests: true,
+  notes: true,
+  photoAlbum: true,
+  outreachActivity: true,
+};
+
+const COMPACT_PREVIEW_FIELDS: Record<PreviewFieldKey, boolean> = {
+  verified: true,
+  funnelStage: true,
+  minor: false,
+  interests: false,
+  specialInterests: true,
+  notes: false,
+  photoAlbum: false,
+  outreachActivity: false,
+};
+
+const PREVIEW_FIELD_DEFS: Array<{
+  key: PreviewFieldKey;
+  label: string;
+  hint: string;
+}> = [
+  { key: 'verified', label: 'Verified', hint: 'Known / Unknown inline toggle' },
+  { key: 'funnelStage', label: 'Funnel Stage', hint: 'Funnel stage inline dropdown' },
+  { key: 'minor', label: 'Minor', hint: 'Minor status inline dropdown' },
+  { key: 'interests', label: 'Interests', hint: 'Self-selected & Custom Interests preview' },
+  { key: 'specialInterests', label: 'Special Interests', hint: 'Staff Special Interests pills & quick edit' },
+  { key: 'notes', label: 'Staff Notes', hint: 'Notes snippet & quick button' },
+  { key: 'photoAlbum', label: 'Photo Album', hint: 'Google Photos link & add button' },
+  { key: 'outreachActivity', label: 'Reach Out & Activity', hint: 'Outreach attempts & activity pills' },
+];
+
+function getCombinedInterestsForParticipant(p: RetentionParticipant): string[] {
+  const seen = new Set<string>();
+  const result: string[] = [];
+  for (const raw of [...(p.specialInterests || []), ...(p.interests || [])]) {
+    const clean = raw.trim();
+    if (!clean) continue;
+    const key = clean.toLowerCase();
+    if (seen.has(key)) continue;
+    seen.add(key);
+    result.push(clean);
+  }
+  return result;
+}
 
 /**
  * Returns the most recent reach-out date (YYYY-MM-DD) across both Retention Outreach
@@ -324,6 +396,11 @@ export function StaffAttendanceReportsTab({
   );
   const [funnelFilter, setFunnelFilter] = useState<FunnelFilter>('All');
   const [specialInterestFilter, setSpecialInterestFilter] = useState<string>('All');
+  const [interestFilterPresence, setInterestFilterPresence] = useState<'all' | 'has_any' | 'none'>('all');
+  const [selectedFilterInterests, setSelectedFilterInterests] = useState<string[]>([]);
+  const [filterInterestMatchMode, setFilterInterestMatchMode] = useState<InterestMatchMode>('any');
+  const [isFilterInterestPopoverOpen, setIsFilterInterestPopoverOpen] = useState<boolean>(false);
+  const [filterInterestSearch, setFilterInterestSearch] = useState<string>('');
   const [outreachRecencyFilter, setOutreachRecencyFilter] = useState<OutreachRecencyFilter>('all');
   const [contactsStatusFilter, setContactsStatusFilter] = useState<ContactsStatusFilter>('all');
   const [listSort, setListSort] = useState<ListSortKey>(
@@ -332,6 +409,11 @@ export function StaffAttendanceReportsTab({
   const [currentPage, setCurrentPage] = useState<number>(1);
   const [searchQuery, setSearchQuery] = useState<string>('');
   const [minorOutreachConfirmed, setMinorOutreachConfirmed] = useState<boolean>(false);
+
+  // Per-staff toggle for which fields show in Row Preview / Inline Editing vs Expanded View Only
+  const [previewFields, setPreviewFields] =
+    useState<Record<PreviewFieldKey, boolean>>(DEFAULT_PREVIEW_FIELDS);
+  const [isPreviewFieldsOpen, setIsPreviewFieldsOpen] = useState<boolean>(false);
 
   // Live Neon Interests (Field 81) & Special Interests (Field 132) options
   const [selfInterestOptions, setSelfInterestOptions] = useState<SpecialInterestOption[]>(NEON_INTEREST_OPTIONS);
@@ -409,6 +491,44 @@ export function StaffAttendanceReportsTab({
   const staffStorageId = useMemo(() => {
     return staffMember?.accountId || staffMember?.email || staffMember?.name || 'default-staff';
   }, [staffMember]);
+
+  // Load saved Preview/Inline vs Expanded field visibility preferences per staff member
+  useEffect(() => {
+    try {
+      const raw = localStorage.getItem(`sm_report_preview_fields_v1_${staffStorageId}`);
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        if (parsed && typeof parsed === 'object') {
+          setPreviewFields({ ...DEFAULT_PREVIEW_FIELDS, ...parsed });
+        }
+      }
+    } catch (_) {}
+  }, [staffStorageId]);
+
+  const updatePreviewFields = useCallback(
+    (updater: (prev: Record<PreviewFieldKey, boolean>) => Record<PreviewFieldKey, boolean>) => {
+      setPreviewFields((prev) => {
+        const next = updater(prev);
+        try {
+          localStorage.setItem(`sm_report_preview_fields_v1_${staffStorageId}`, JSON.stringify(next));
+        } catch (_) {}
+        return next;
+      });
+    },
+    [staffStorageId]
+  );
+
+  const togglePreviewField = useCallback(
+    (key: PreviewFieldKey) => {
+      updatePreviewFields((prev) => ({ ...prev, [key]: !prev[key] }));
+    },
+    [updatePreviewFields]
+  );
+
+  const inlineFieldCount = useMemo(
+    () => PREVIEW_FIELD_DEFS.filter((d) => previewFields[d.key]).length,
+    [previewFields]
+  );
 
   // Load this staff member's personal mail-merge templates
   useEffect(() => {
@@ -528,6 +648,9 @@ export function StaffAttendanceReportsTab({
     minorFilter,
     funnelFilter,
     specialInterestFilter,
+    interestFilterPresence,
+    selectedFilterInterests,
+    filterInterestMatchMode,
     outreachRecencyFilter,
     contactsStatusFilter,
     selectedOutreachInterests,
@@ -1055,8 +1178,66 @@ export function StaffAttendanceReportsTab({
     return { known, unknown, all: queueParticipants.length };
   }, [queueParticipants]);
 
+  // Combined deduplicated Interests options with counts scoped to current queue/view (for Filter Bar popover)
+  const filterBarInterestOptions = useMemo(() => {
+    const map = new Map<
+      string,
+      { name: string; inSelf: boolean; inSpecial: boolean; count: number }
+    >();
+
+    const upsert = (rawName: string, source: 'self' | 'special') => {
+      const clean = rawName.trim();
+      if (!clean) return;
+      const key = clean.toLowerCase();
+      const existing = map.get(key);
+      if (existing) {
+        if (source === 'self') existing.inSelf = true;
+        if (source === 'special') existing.inSpecial = true;
+      } else {
+        map.set(key, {
+          name: clean,
+          inSelf: source === 'self',
+          inSpecial: source === 'special',
+          count: 0,
+        });
+      }
+    };
+
+    for (const opt of selfInterestOptions) upsert(opt.name, 'self');
+    for (const opt of specialInterestOptions) upsert(opt.name, 'special');
+
+    for (const p of queueParticipants) {
+      const seenForPerson = new Set<string>();
+      for (const s of p.interests || []) {
+        const clean = s.trim();
+        if (!clean) continue;
+        upsert(clean, 'self');
+        seenForPerson.add(clean.toLowerCase());
+      }
+      for (const s of p.specialInterests || []) {
+        const clean = s.trim();
+        if (!clean) continue;
+        upsert(clean, 'special');
+        seenForPerson.add(clean.toLowerCase());
+      }
+      for (const k of seenForPerson) {
+        const entry = map.get(k);
+        if (entry) entry.count++;
+      }
+    }
+
+    return Array.from(map.values()).sort((a, b) => a.name.localeCompare(b.name));
+  }, [selfInterestOptions, specialInterestOptions, queueParticipants]);
+
+  const filteredPopoverInterestOptions = useMemo(() => {
+    const q = filterInterestSearch.trim().toLowerCase();
+    if (!q) return filterBarInterestOptions;
+    return filterBarInterestOptions.filter((opt) => opt.name.toLowerCase().includes(q));
+  }, [filterBarInterestOptions, filterInterestSearch]);
+
   const filteredParticipants = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
+    const selectedFilterLower = selectedFilterInterests.map((s) => s.toLowerCase());
     const filtered = queueParticipants.filter((p) => {
       if (verifiedFilter !== 'All' && p.verified !== verifiedFilter) {
         return false;
@@ -1074,6 +1255,20 @@ export function StaffAttendanceReportsTab({
           )
         ) {
           return false;
+        }
+      }
+      if (!isOutreachMode && (interestFilterPresence !== 'all' || selectedFilterLower.length > 0)) {
+        const combined = getCombinedInterestsForParticipant(p);
+        const hasAny = combined.length > 0 || Boolean(p.customInterests?.trim());
+        if (interestFilterPresence === 'has_any' && !hasAny) return false;
+        if (interestFilterPresence === 'none' && hasAny) return false;
+        if (selectedFilterLower.length > 0) {
+          const personInterestSet = new Set(combined.map((s) => s.toLowerCase()));
+          const matches =
+            filterInterestMatchMode === 'all'
+              ? selectedFilterLower.every((sel) => personInterestSet.has(sel))
+              : selectedFilterLower.some((sel) => personInterestSet.has(sel));
+          if (!matches) return false;
         }
       }
       if (outreachRecencyFilter !== 'all') {
@@ -1099,6 +1294,7 @@ export function StaffAttendanceReportsTab({
           p.pinnedNote,
           p.funnelStage,
           p.accountId,
+          p.customInterests || '',
           ...(p.specialInterests || []),
           ...(p.interests || []),
         ]
@@ -1132,10 +1328,39 @@ export function StaffAttendanceReportsTab({
         if (ad !== bd) return bd.localeCompare(ad);
       } else if (listSort === 'most_checkins') {
         if (a.totalCheckIns !== b.totalCheckIns) return b.totalCheckIns - a.totalCheckIns;
+      } else if (listSort === 'interests_most') {
+        const aCount =
+          getCombinedInterestsForParticipant(a).length + (a.customInterests?.trim() ? 1 : 0);
+        const bCount =
+          getCombinedInterestsForParticipant(b).length + (b.customInterests?.trim() ? 1 : 0);
+        if (aCount !== bCount) return bCount - aCount;
+      } else if (listSort === 'interests_az') {
+        const aList = getCombinedInterestsForParticipant(a).sort((x, y) => x.localeCompare(y));
+        const bList = getCombinedInterestsForParticipant(b).sort((x, y) => x.localeCompare(y));
+        const aKey = aList[0] || a.customInterests?.trim() || '';
+        const bKey = bList[0] || b.customInterests?.trim() || '';
+        if (aKey && !bKey) return -1;
+        if (!aKey && bKey) return 1;
+        if (aKey && bKey) {
+          const cmp = aKey.localeCompare(bKey);
+          if (cmp !== 0) return cmp;
+        }
       }
       return a.name.localeCompare(b.name);
     });
-  }, [queueParticipants, verifiedFilter, funnelFilter, specialInterestFilter, outreachRecencyFilter, searchQuery, listSort]);
+  }, [
+    queueParticipants,
+    verifiedFilter,
+    funnelFilter,
+    specialInterestFilter,
+    isOutreachMode,
+    interestFilterPresence,
+    selectedFilterInterests,
+    filterInterestMatchMode,
+    outreachRecencyFilter,
+    searchQuery,
+    listSort,
+  ]);
 
   const totalPages = needsAllAccounts
     ? Math.max(1, Math.ceil(filteredParticipants.length / CONTACTS_PAGE_SIZE))
@@ -1847,6 +2072,232 @@ export function StaffAttendanceReportsTab({
               </select>
             )}
 
+            {/* Combined Interests Filter (Interests + Special Interests) in Retention & Contacts modes */}
+            {!isOutreachMode && (
+              <div className="relative">
+                <button
+                  type="button"
+                  onClick={() => setIsFilterInterestPopoverOpen((o) => !o)}
+                  className={`px-3 py-2 rounded-xl border text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer transition-colors ${
+                    selectedFilterInterests.length > 0 || interestFilterPresence !== 'all'
+                      ? 'border-violet-300 bg-violet-50 text-violet-900 font-bold ring-1 ring-violet-200'
+                      : 'border-stone-200 bg-white text-stone-700 hover:bg-stone-50'
+                  }`}
+                >
+                  <Target className="w-3.5 h-3.5 text-violet-600" />
+                  <span>
+                    {selectedFilterInterests.length === 1
+                      ? `Interest: ${selectedFilterInterests[0]}`
+                      : selectedFilterInterests.length > 1
+                      ? `Interests (${selectedFilterInterests.length})`
+                      : interestFilterPresence === 'has_any'
+                      ? 'Interests: Has Any'
+                      : interestFilterPresence === 'none'
+                      ? 'Interests: None'
+                      : 'Interests: All'}
+                  </span>
+                  {isFilterInterestPopoverOpen ? (
+                    <ChevronUp className="w-3.5 h-3.5 opacity-70" />
+                  ) : (
+                    <ChevronDown className="w-3.5 h-3.5 opacity-70" />
+                  )}
+                </button>
+
+                {isFilterInterestPopoverOpen && (
+                  <div className="absolute left-0 mt-2 w-80 sm:w-96 rounded-2xl bg-white border border-stone-200 shadow-xl p-3 space-y-2.5 z-40">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-xs font-extrabold text-stone-800 flex items-center gap-1.5">
+                        <Target className="w-3.5 h-3.5 text-violet-600" />
+                        Combined Interests Filter
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => setIsFilterInterestPopoverOpen(false)}
+                        className="px-2.5 py-1 rounded-lg bg-violet-600 hover:bg-violet-700 text-white text-[11px] font-bold cursor-pointer"
+                      >
+                        Done
+                      </button>
+                    </div>
+
+                    {/* Presence quick pills */}
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      {(
+                        [
+                          { id: 'all', label: 'All' },
+                          { id: 'has_any', label: 'Has Any Interest' },
+                          { id: 'none', label: 'No Interests' },
+                        ] as const
+                      ).map((opt) => (
+                        <button
+                          key={opt.id}
+                          type="button"
+                          onClick={() => {
+                            setInterestFilterPresence(opt.id);
+                            if (opt.id === 'none') {
+                              setSelectedFilterInterests([]);
+                            }
+                          }}
+                          className={`px-2.5 py-1 rounded-lg text-[11px] font-bold border cursor-pointer transition-colors ${
+                            interestFilterPresence === opt.id
+                              ? 'bg-violet-600 text-white border-violet-600'
+                              : 'bg-stone-50 text-stone-600 border-stone-200 hover:bg-stone-100'
+                          }`}
+                        >
+                          {opt.label}
+                        </button>
+                      ))}
+
+                      {(selectedFilterInterests.length > 0 || interestFilterPresence !== 'all') && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setInterestFilterPresence('all');
+                            setSelectedFilterInterests([]);
+                          }}
+                          className="ml-auto px-2 py-1 rounded-lg text-[11px] font-bold text-rose-600 hover:bg-rose-50 cursor-pointer"
+                        >
+                          Reset
+                        </button>
+                      )}
+                    </div>
+
+                    {/* Selected chips + Any/All toggle */}
+                    {selectedFilterInterests.length > 0 && (
+                      <div className="space-y-1.5 pt-1 border-t border-stone-100">
+                        {selectedFilterInterests.length > 1 && (
+                          <div className="flex items-center justify-between text-[11px]">
+                            <span className="text-stone-500 font-semibold">Match Mode:</span>
+                            <div className="inline-flex p-0.5 rounded-lg bg-stone-100 border border-stone-200">
+                              <button
+                                type="button"
+                                onClick={() => setFilterInterestMatchMode('any')}
+                                className={`px-2 py-0.5 rounded-md font-bold cursor-pointer ${
+                                  filterInterestMatchMode === 'any'
+                                    ? 'bg-white text-violet-800 shadow-2xs'
+                                    : 'text-stone-600'
+                                }`}
+                              >
+                                Any (OR)
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => setFilterInterestMatchMode('all')}
+                                className={`px-2 py-0.5 rounded-md font-bold cursor-pointer ${
+                                  filterInterestMatchMode === 'all'
+                                    ? 'bg-white text-violet-800 shadow-2xs'
+                                    : 'text-stone-600'
+                                }`}
+                              >
+                                All (AND)
+                              </button>
+                            </div>
+                          </div>
+                        )}
+                        <div className="flex flex-wrap gap-1">
+                          {selectedFilterInterests.map((sel) => (
+                            <span
+                              key={sel}
+                              className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-violet-600 text-white text-[11px] font-bold"
+                            >
+                              <span>{sel}</span>
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  setSelectedFilterInterests((prev) =>
+                                    prev.filter((item) => item.toLowerCase() !== sel.toLowerCase())
+                                  )
+                                }
+                                className="hover:bg-white/20 rounded cursor-pointer"
+                              >
+                                <X className="w-3 h-3" />
+                              </button>
+                            </span>
+                          ))}
+                        </div>
+                      </div>
+                    )}
+
+                    {/* Search combined interests */}
+                    <div className="relative">
+                      <Search className="w-3.5 h-3.5 text-stone-400 absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                      <input
+                        type="text"
+                        value={filterInterestSearch}
+                        onChange={(e) => setFilterInterestSearch(e.target.value)}
+                        placeholder="Search Interests & Special Interests..."
+                        className="w-full pl-8 pr-3 py-1.5 rounded-lg border border-stone-200 text-xs text-stone-800 focus:outline-none focus:ring-2 focus:ring-violet-500/30"
+                      />
+                    </div>
+
+                    {/* Checkable combined options */}
+                    <div className="max-h-56 overflow-y-auto space-y-1 pr-0.5">
+                      {filteredPopoverInterestOptions.map((opt) => {
+                        const isChecked = selectedFilterInterests.some(
+                          (s) => s.toLowerCase() === opt.name.toLowerCase()
+                        );
+                        const sourceLabel =
+                          opt.inSelf && opt.inSpecial
+                            ? 'Both'
+                            : opt.inSpecial
+                            ? 'Staff ⭐'
+                            : 'Self';
+                        return (
+                          <button
+                            key={opt.name}
+                            type="button"
+                            onClick={() => {
+                              if (interestFilterPresence === 'none') {
+                                setInterestFilterPresence('all');
+                              }
+                              setSelectedFilterInterests((prev) =>
+                                isChecked
+                                  ? prev.filter((s) => s.toLowerCase() !== opt.name.toLowerCase())
+                                  : [...prev, opt.name]
+                              );
+                            }}
+                            className={`w-full px-2.5 py-1.5 rounded-lg border text-left text-xs flex items-center justify-between gap-2 cursor-pointer transition-colors ${
+                              isChecked
+                                ? 'bg-violet-50 border-violet-300 text-violet-950 font-bold'
+                                : 'bg-stone-50/70 hover:bg-stone-100 border-stone-200 text-stone-700'
+                            }`}
+                          >
+                            <div className="flex items-center gap-2 min-w-0">
+                              <span
+                                className={`w-3.5 h-3.5 rounded flex items-center justify-center shrink-0 border ${
+                                  isChecked
+                                    ? 'bg-violet-600 border-violet-600 text-white'
+                                    : 'bg-white border-stone-300'
+                                }`}
+                              >
+                                {isChecked && <Check className="w-2.5 h-2.5 stroke-[3]" />}
+                              </span>
+                              <span className="truncate">{opt.name}</span>
+                            </div>
+                            <div className="flex items-center gap-1 shrink-0">
+                              <span
+                                className={`px-1.5 py-0.2 rounded text-[9px] font-bold uppercase ${
+                                  opt.inSelf && opt.inSpecial
+                                    ? 'bg-indigo-100 text-indigo-700'
+                                    : opt.inSpecial
+                                    ? 'bg-amber-100 text-amber-800'
+                                    : 'bg-stone-200/80 text-stone-600'
+                                }`}
+                              >
+                                {sourceLabel}
+                              </span>
+                              <span className="font-mono text-[10px] text-stone-500 min-w-[20px] text-right">
+                                {opt.count}
+                              </span>
+                            </div>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+                )}
+              </div>
+            )}
+
             <select
               aria-label="Filter by Recent Reach Out"
               value={outreachRecencyFilter}
@@ -1896,8 +2347,31 @@ export function StaffAttendanceReportsTab({
               <option value="outreach_newest">Sort: Most Recent Reach Out</option>
               <option value="recent_checkin">Sort: Recent Check-In</option>
               {needsAllAccounts && <option value="most_checkins">Sort: Most Check-Ins</option>}
+              <option value="interests_most">Sort: Most Interests First</option>
+              <option value="interests_az">Sort: Interests (A–Z)</option>
               <option value="name">Sort: Name (A–Z)</option>
             </select>
+
+            <button
+              type="button"
+              onClick={() => setIsPreviewFieldsOpen((o) => !o)}
+              title="Choose which fields appear inline on each row preview vs. only in the expanded view"
+              className={`px-3 py-2 rounded-xl border text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer transition-colors ${
+                isPreviewFieldsOpen
+                  ? 'border-indigo-300 bg-indigo-50 text-indigo-900 ring-1 ring-indigo-200'
+                  : 'border-stone-200 bg-white text-stone-700 hover:bg-stone-50'
+              }`}
+            >
+              <Eye className="w-3.5 h-3.5 text-indigo-600" />
+              <span>
+                Row Fields ({inlineFieldCount}/{PREVIEW_FIELD_DEFS.length})
+              </span>
+              {isPreviewFieldsOpen ? (
+                <ChevronUp className="w-3.5 h-3.5 opacity-70" />
+              ) : (
+                <ChevronDown className="w-3.5 h-3.5 opacity-70" />
+              )}
+            </button>
           </div>
 
           <div className="relative flex-1 lg:max-w-xs">
@@ -1906,7 +2380,7 @@ export function StaffAttendanceReportsTab({
               type="text"
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
-              placeholder="Search name, phone, notes, club..."
+              placeholder="Search name, phone, notes, interests..."
               className="w-full pl-9 pr-8 py-2 rounded-xl border border-stone-200 bg-stone-50/70 focus:bg-white text-xs sm:text-sm text-stone-800 placeholder:text-stone-400 focus:outline-none focus:ring-2 focus:ring-indigo-500/30"
             />
             {searchQuery && (
@@ -1920,6 +2394,87 @@ export function StaffAttendanceReportsTab({
             )}
           </div>
         </div>
+
+        {/* Toggle Which Fields Show in Row Preview / Inline Editing vs Expanded View Only */}
+        {isPreviewFieldsOpen && (
+          <div className="pt-3 border-t border-stone-100 space-y-2.5">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="text-xs text-stone-600">
+                <strong className="text-stone-900">Row Preview / Inline vs. Expanded View:</strong>{' '}
+                Click any field to toggle whether it appears directly on the card preview or only when expanded.
+              </div>
+              <div className="flex items-center gap-1.5 text-[11px]">
+                <button
+                  type="button"
+                  onClick={() =>
+                    updatePreviewFields(() => ({
+                      verified: true,
+                      funnelStage: true,
+                      minor: true,
+                      interests: true,
+                      specialInterests: true,
+                      notes: true,
+                      photoAlbum: true,
+                      outreachActivity: true,
+                    }))
+                  }
+                  className="px-2 py-1 rounded-lg bg-stone-100 hover:bg-stone-200 text-stone-700 font-bold cursor-pointer"
+                >
+                  All Inline
+                </button>
+                <button
+                  type="button"
+                  onClick={() => updatePreviewFields(() => ({ ...COMPACT_PREVIEW_FIELDS }))}
+                  className="px-2 py-1 rounded-lg bg-stone-100 hover:bg-stone-200 text-stone-700 font-bold cursor-pointer"
+                >
+                  Compact
+                </button>
+                <button
+                  type="button"
+                  onClick={() => updatePreviewFields(() => ({ ...DEFAULT_PREVIEW_FIELDS }))}
+                  className="px-2 py-1 rounded-lg bg-stone-100 hover:bg-stone-200 text-stone-700 font-bold cursor-pointer"
+                >
+                  Reset
+                </button>
+              </div>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-1.5">
+              {PREVIEW_FIELD_DEFS.map((field) => {
+                const isInline = previewFields[field.key];
+                return (
+                  <button
+                    key={field.key}
+                    type="button"
+                    title={field.hint}
+                    onClick={() => togglePreviewField(field.key)}
+                    className={`px-2.5 py-1.5 rounded-xl text-xs font-bold border transition-all inline-flex items-center gap-1.5 cursor-pointer ${
+                      isInline
+                        ? 'bg-indigo-50 text-indigo-900 border-indigo-300 shadow-2xs hover:bg-indigo-100'
+                        : 'bg-stone-50 text-stone-500 border-dashed border-stone-300 hover:bg-stone-100 hover:text-stone-700'
+                    }`}
+                  >
+                    {isInline ? (
+                      <Eye className="w-3.5 h-3.5 text-indigo-600" />
+                    ) : (
+                      <EyeOff className="w-3.5 h-3.5 text-stone-400" />
+                    )}
+                    <span>{field.label}</span>
+                    <span
+                      className={`px-1.5 py-0.2 rounded text-[9px] font-extrabold uppercase ${
+                        isInline
+                          ? 'bg-indigo-600 text-white'
+                          : 'bg-stone-200 text-stone-600'
+                      }`}
+                    >
+                      {isInline ? 'Inline' : 'Expanded'}
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        )}
       </div>
 
       {/* Main Queue List / Loading / Error / Empty States */}
@@ -2214,33 +2769,37 @@ export function StaffAttendanceReportsTab({
                           <span className="truncate">{p.email}</span>
                         </span>
                       )}
-                      <span
-                        className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-semibold ${
-                          p.outreachAttemptsCount > 0
-                            ? 'bg-indigo-50 text-indigo-700 border border-indigo-100'
-                            : 'bg-stone-100 text-stone-500'
-                        }`}
-                      >
-                        <MessageSquare className="w-3 h-3" />
-                        {p.outreachAttemptsCount > 0
-                          ? `${p.outreachAttemptsCount} ${p.outreachAttemptsCount === 1 ? 'attempt' : 'attempts'} · ${p.lastOutreachDateFormatted}`
-                          : 'No outreach'}
-                      </span>
-
-                      {p.totalActivitiesCount > 0 && (
-                        <button
-                          type="button"
-                          onClick={() =>
-                            setExpandedRows((prev) => ({ ...prev, [p.accountId]: !prev[p.accountId] }))
-                          }
-                          title={`Recent staff activity: ${p.lastActivitySubject} (${p.lastActivityDateFormatted})`}
-                          className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-semibold bg-amber-50 text-amber-800 border border-amber-200 hover:bg-amber-100 transition-colors cursor-pointer"
-                        >
-                          <Activity className="w-3 h-3" />
-                          <span>
-                            {p.totalActivitiesCount} {p.totalActivitiesCount === 1 ? 'activity' : 'activities'} · {p.lastActivityDateFormatted}
+                      {previewFields.outreachActivity && (
+                        <>
+                          <span
+                            className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-semibold ${
+                              p.outreachAttemptsCount > 0
+                                ? 'bg-indigo-50 text-indigo-700 border border-indigo-100'
+                                : 'bg-stone-100 text-stone-500'
+                            }`}
+                          >
+                            <MessageSquare className="w-3 h-3" />
+                            {p.outreachAttemptsCount > 0
+                              ? `${p.outreachAttemptsCount} ${p.outreachAttemptsCount === 1 ? 'attempt' : 'attempts'} · ${p.lastOutreachDateFormatted}`
+                              : 'No outreach'}
                           </span>
-                        </button>
+
+                          {p.totalActivitiesCount > 0 && (
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setExpandedRows((prev) => ({ ...prev, [p.accountId]: !prev[p.accountId] }))
+                              }
+                              title={`Recent staff activity: ${p.lastActivitySubject} (${p.lastActivityDateFormatted})`}
+                              className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-semibold bg-amber-50 text-amber-800 border border-amber-200 hover:bg-amber-100 transition-colors cursor-pointer"
+                            >
+                              <Activity className="w-3 h-3" />
+                              <span>
+                                {p.totalActivitiesCount} {p.totalActivitiesCount === 1 ? 'activity' : 'activities'} · {p.lastActivityDateFormatted}
+                              </span>
+                            </button>
+                          )}
+                        </>
                       )}
                     </div>
 
@@ -2282,8 +2841,32 @@ export function StaffAttendanceReportsTab({
                       </div>
                     )}
 
-                    {/* Special Interests Pills (if Funnel Stage = Special Interests or any Special Interests tagged) */}
-                    {(p.funnelStage === 'Special Interests' || (p.specialInterests && p.specialInterests.length > 0)) && (
+                    {/* Inline Self-Selected Interests & Custom Interests Preview (when toggled ON) */}
+                    {previewFields.interests &&
+                      ((p.interests && p.interests.length > 0) || Boolean(p.customInterests)) && (
+                        <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
+                          {(p.interests || []).map((int) => (
+                            <span
+                              key={int}
+                              className="px-2 py-0.5 rounded-full bg-stone-100 text-stone-700 border border-stone-200 text-[10px] font-semibold inline-flex items-center gap-1"
+                            >
+                              <Tag className="w-2.5 h-2.5 text-stone-400" />
+                              {int}
+                            </span>
+                          ))}
+                          {p.customInterests && (
+                            <span
+                              className="px-2 py-0.5 rounded-full bg-teal-50 text-teal-800 border border-teal-200 text-[10px] font-semibold inline-flex items-center gap-1"
+                              title="Custom Interests (Write-in)"
+                            >
+                              <span>Custom: {p.customInterests}</span>
+                            </span>
+                          )}
+                        </div>
+                      )}
+
+                    {/* Special Interests Pills + Always-Available Inline Edit (when toggled ON in Preview) */}
+                    {previewFields.specialInterests && (
                       <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
                         {p.specialInterests && p.specialInterests.length > 0 ? (
                           <>
@@ -2305,7 +2888,7 @@ export function StaffAttendanceReportsTab({
                               <Pencil className="w-2.5 h-2.5" />
                             </button>
                           </>
-                        ) : (
+                        ) : p.funnelStage === 'Special Interests' ? (
                           <button
                             type="button"
                             onClick={() => openSpecialInterestsEditor(p, true)}
@@ -2314,12 +2897,22 @@ export function StaffAttendanceReportsTab({
                             <Star className="w-2.5 h-2.5 text-amber-600" />
                             <span>Pick Special Interest (Required)</span>
                           </button>
+                        ) : (
+                          <button
+                            type="button"
+                            onClick={() => openSpecialInterestsEditor(p, false)}
+                            title="Tag Special Interests without changing Funnel Stage"
+                            className="px-2 py-0.5 rounded-full bg-stone-50 hover:bg-amber-50 text-stone-500 hover:text-amber-800 border border-dashed border-stone-300 hover:border-amber-300 text-[10px] font-semibold inline-flex items-center gap-1 transition-colors cursor-pointer"
+                          >
+                            <Plus className="w-2.5 h-2.5" />
+                            <span>Special Interest</span>
+                          </button>
                         )}
                       </div>
                     )}
 
                     {/* Inline Staff Note Snippet if present */}
-                    {(p.staffNotes || p.pinnedNote) && (
+                    {previewFields.notes && (p.staffNotes || p.pinnedNote) && (
                       <p className="text-[11px] text-stone-600 line-clamp-1 flex items-center gap-1.5 pt-0.5">
                         <StickyNote className="w-3 h-3 text-amber-500 shrink-0" />
                         <span className="truncate">
@@ -2376,128 +2969,137 @@ export function StaffAttendanceReportsTab({
                     </div>
                   </button>
 
-                  {/* Right: Inline Controls */}
+                  {/* Right: Inline Controls (respecting Row Preview toggles) */}
                   <div className="flex flex-wrap items-center gap-2 shrink-0">
                     {/* 1-Click Verified Toggle */}
-                    <button
-                      type="button"
-                      disabled={isSaving}
-                      onClick={() => {
-                        const nextVal: VerifiedStatus = p.verified === 'Known' ? 'Unknown' : 'Known';
-                        handleQuickUpdate(
-                          p,
-                          { verified: nextVal },
-                          `${p.name} marked as ${nextVal} in Neon One.`
-                        );
-                      }}
-                      title="Click to toggle Known / Unknown"
-                      className={`px-2.5 py-1.5 rounded-xl text-xs font-bold border transition-all cursor-pointer inline-flex items-center gap-1 disabled:opacity-50 ${
-                        p.verified === 'Known'
-                          ? 'bg-emerald-50 hover:bg-emerald-100 text-emerald-800 border-emerald-200'
-                          : 'bg-stone-100 hover:bg-stone-200 text-stone-600 border-stone-200'
-                      }`}
-                    >
-                      <UserCheck className="w-3.5 h-3.5" />
-                      <span>{p.verified}</span>
-                    </button>
+                    {previewFields.verified && (
+                      <button
+                        type="button"
+                        disabled={isSaving}
+                        onClick={() => {
+                          const nextVal: VerifiedStatus = p.verified === 'Known' ? 'Unknown' : 'Known';
+                          handleQuickUpdate(
+                            p,
+                            { verified: nextVal },
+                            `${p.name} marked as ${nextVal} in Neon One.`
+                          );
+                        }}
+                        title="Click to toggle Known / Unknown"
+                        className={`px-2.5 py-1.5 rounded-xl text-xs font-bold border transition-all cursor-pointer inline-flex items-center gap-1 disabled:opacity-50 ${
+                          p.verified === 'Known'
+                            ? 'bg-emerald-50 hover:bg-emerald-100 text-emerald-800 border-emerald-200'
+                            : 'bg-stone-100 hover:bg-stone-200 text-stone-600 border-stone-200'
+                        }`}
+                      >
+                        <UserCheck className="w-3.5 h-3.5" />
+                        <span>{p.verified}</span>
+                      </button>
+                    )}
 
                     {/* Inline Funnel Stage Dropdown (Special Interests requires picking an interest; Nope logs Activity!) */}
-                    <select
-                      aria-label={`Funnel Stage for ${p.name}`}
-                      disabled={isSaving}
-                      value={p.funnelStage}
-                      onChange={(e) => handleFunnelStageSelect(p, e.target.value as FunnelStage)}
-                      className={`px-2.5 py-1.5 rounded-xl text-xs font-bold border cursor-pointer focus:outline-none focus:ring-2 focus:ring-indigo-500/30 disabled:opacity-50 ${funnelBadgeClasses(
-                        p.funnelStage
-                      )}`}
-                    >
-                      {FUNNEL_STAGE_OPTIONS.map((opt) => (
-                        <option key={opt.value || 'untagged'} value={opt.value} className="bg-white text-stone-800">
-                          {opt.label}
-                        </option>
-                      ))}
-                    </select>
+                    {previewFields.funnelStage && (
+                      <select
+                        aria-label={`Funnel Stage for ${p.name}`}
+                        disabled={isSaving}
+                        value={p.funnelStage}
+                        onChange={(e) => handleFunnelStageSelect(p, e.target.value as FunnelStage)}
+                        className={`px-2.5 py-1.5 rounded-xl text-xs font-bold border cursor-pointer focus:outline-none focus:ring-2 focus:ring-indigo-500/30 disabled:opacity-50 ${funnelBadgeClasses(
+                          p.funnelStage
+                        )}`}
+                      >
+                        {FUNNEL_STAGE_OPTIONS.map((opt) => (
+                          <option key={opt.value || 'untagged'} value={opt.value} className="bg-white text-stone-800">
+                            {opt.label}
+                          </option>
+                        ))}
+                      </select>
+                    )}
 
                     {/* Inline Minor Field Selector (Neon Field 85) */}
-                    <select
-                      aria-label={`Minor status for ${p.name}`}
-                      disabled={isSaving}
-                      value={p.minor || ''}
-                      onChange={(e) => {
-                        const nextMinor = e.target.value as MinorStatus;
-                        handleQuickUpdate(
-                          p,
-                          { minor: nextMinor },
-                          nextMinor
-                            ? `Updated Minor status for ${p.name} to "${nextMinor}" in Neon One.`
-                            : `Cleared Minor status for ${p.name}.`
-                        );
-                      }}
-                      className={`px-2 py-1.5 rounded-xl text-xs font-bold border cursor-pointer focus:outline-none focus:ring-2 focus:ring-indigo-500/30 disabled:opacity-50 ${minorBadgeClasses(
-                        p.minor || ''
-                      )}`}
-                    >
-                      {MINOR_OPTIONS.map((opt) => (
-                        <option key={opt.value || 'untagged'} value={opt.value} className="bg-white text-stone-800">
-                          {opt.label}
-                        </option>
-                      ))}
-                    </select>
+                    {previewFields.minor && (
+                      <select
+                        aria-label={`Minor status for ${p.name}`}
+                        disabled={isSaving}
+                        value={p.minor || ''}
+                        onChange={(e) => {
+                          const nextMinor = e.target.value as MinorStatus;
+                          handleQuickUpdate(
+                            p,
+                            { minor: nextMinor },
+                            nextMinor
+                              ? `Updated Minor status for ${p.name} to "${nextMinor}" in Neon One.`
+                              : `Cleared Minor status for ${p.name}.`
+                          );
+                        }}
+                        className={`px-2 py-1.5 rounded-xl text-xs font-bold border cursor-pointer focus:outline-none focus:ring-2 focus:ring-indigo-500/30 disabled:opacity-50 ${minorBadgeClasses(
+                          p.minor || ''
+                        )}`}
+                      >
+                        {MINOR_OPTIONS.map((opt) => (
+                          <option key={opt.value || 'untagged'} value={opt.value} className="bg-white text-stone-800">
+                            {opt.label}
+                          </option>
+                        ))}
+                      </select>
+                    )}
 
                     {/* Quick Staff Notes Button */}
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setNotesModalTarget(p);
-                        setNotesModalDraft(p.staffNotes || '');
-                      }}
-                      title={p.staffNotes ? `Staff Notes: ${p.staffNotes}` : 'Add Staff Notes'}
-                      className={`p-1.5 rounded-xl border transition-colors cursor-pointer ${
-                        hasNotes
-                          ? 'bg-amber-50 hover:bg-amber-100 text-amber-700 border-amber-200'
-                          : 'border-dashed border-stone-300 text-stone-400 hover:text-amber-700 hover:border-amber-300 hover:bg-amber-50/40'
-                      }`}
-                    >
-                      <StickyNote className="w-4 h-4" />
-                    </button>
+                    {previewFields.notes && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setNotesModalTarget(p);
+                          setNotesModalDraft(p.staffNotes || '');
+                        }}
+                        title={p.staffNotes ? `Staff Notes: ${p.staffNotes}` : 'Add Staff Notes'}
+                        className={`p-1.5 rounded-xl border transition-colors cursor-pointer ${
+                          hasNotes
+                            ? 'bg-amber-50 hover:bg-amber-100 text-amber-700 border-amber-200'
+                            : 'border-dashed border-stone-300 text-stone-400 hover:text-amber-700 hover:border-amber-300 hover:bg-amber-50/40'
+                        }`}
+                      >
+                        <StickyNote className="w-4 h-4" />
+                      </button>
+                    )}
 
                     {/* Photo Album Icon / Link */}
-                    {p.photoAlbumUrl ? (
-                      <div className="inline-flex items-center rounded-xl border border-indigo-200 bg-indigo-50 overflow-hidden">
-                        <a
-                          href={p.photoAlbumUrl}
-                          target="_blank"
-                          rel="noopener noreferrer"
-                          title="Open member's Google Photos Album"
-                          className="px-2 py-1.5 text-indigo-700 hover:bg-indigo-100 transition-colors inline-flex items-center gap-1 text-xs font-bold"
-                        >
-                          <Camera className="w-3.5 h-3.5" />
-                        </a>
+                    {previewFields.photoAlbum &&
+                      (p.photoAlbumUrl ? (
+                        <div className="inline-flex items-center rounded-xl border border-indigo-200 bg-indigo-50 overflow-hidden">
+                          <a
+                            href={p.photoAlbumUrl}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            title="Open member's Google Photos Album"
+                            className="px-2 py-1.5 text-indigo-700 hover:bg-indigo-100 transition-colors inline-flex items-center gap-1 text-xs font-bold"
+                          >
+                            <Camera className="w-3.5 h-3.5" />
+                          </a>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setPhotoModalTarget(p);
+                              setPhotoUrlDraft(p.photoAlbumUrl || '');
+                            }}
+                            title="Edit Photo Album URL"
+                            className="px-1.5 py-1.5 text-indigo-500 hover:bg-indigo-100 hover:text-indigo-800 border-l border-indigo-200 cursor-pointer"
+                          >
+                            <Pencil className="w-3 h-3" />
+                          </button>
+                        </div>
+                      ) : (
                         <button
                           type="button"
                           onClick={() => {
                             setPhotoModalTarget(p);
-                            setPhotoUrlDraft(p.photoAlbumUrl || '');
+                            setPhotoUrlDraft('');
                           }}
-                          title="Edit Photo Album URL"
-                          className="px-1.5 py-1.5 text-indigo-500 hover:bg-indigo-100 hover:text-indigo-800 border-l border-indigo-200 cursor-pointer"
+                          title="Add Google Photos Album URL"
+                          className="p-1.5 rounded-xl border border-dashed border-stone-300 text-stone-400 hover:text-indigo-600 hover:border-indigo-300 hover:bg-indigo-50/40 transition-colors cursor-pointer"
                         >
-                          <Pencil className="w-3 h-3" />
+                          <Camera className="w-4 h-4" />
                         </button>
-                      </div>
-                    ) : (
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setPhotoModalTarget(p);
-                          setPhotoUrlDraft('');
-                        }}
-                        title="Add Google Photos Album URL"
-                        className="p-1.5 rounded-xl border border-dashed border-stone-300 text-stone-400 hover:text-indigo-600 hover:border-indigo-300 hover:bg-indigo-50/40 transition-colors cursor-pointer"
-                      >
-                        <Camera className="w-4 h-4" />
-                      </button>
-                    )}
+                      ))}
 
                     {/* Quick Un-snooze / Restore (also logs a Neon Activity!) */}
                     {p.bucket === 'snoozed' && (
@@ -2562,9 +3164,229 @@ export function StaffAttendanceReportsTab({
                   </div>
                 </div>
 
-                {/* Expandable Detail Strip (Check-Ins, Recent Staff Activities, Staff Notes, Outreach) */}
+                {/* Expandable Detail Strip (Expanded-Only Controls, Full Interests & Special Interests, Check-Ins, Staff Activities, Notes, Outreach) */}
                 {isExpanded && (
                   <div className="px-4 pb-4 pt-3 border-t border-stone-100 bg-stone-50/70 rounded-b-2xl space-y-4 text-xs">
+                    {/* Expanded-Only Quick-Edit Controls Bar (automatically holds any inline controls toggled off from Preview) */}
+                    {(!previewFields.verified ||
+                      !previewFields.funnelStage ||
+                      !previewFields.minor ||
+                      !previewFields.photoAlbum ||
+                      !previewFields.outreachActivity) && (
+                      <div className="p-3 rounded-xl bg-white border border-indigo-200/70 flex flex-wrap items-center justify-between gap-2.5">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <span className="text-[10px] font-extrabold uppercase tracking-wider text-indigo-800 mr-1">
+                            Expanded Controls:
+                          </span>
+
+                          {!previewFields.verified && (
+                            <button
+                              type="button"
+                              disabled={isSaving}
+                              onClick={() => {
+                                const nextVal: VerifiedStatus =
+                                  p.verified === 'Known' ? 'Unknown' : 'Known';
+                                handleQuickUpdate(
+                                  p,
+                                  { verified: nextVal },
+                                  `${p.name} marked as ${nextVal} in Neon One.`
+                                );
+                              }}
+                              className={`px-2.5 py-1.5 rounded-xl text-xs font-bold border cursor-pointer inline-flex items-center gap-1 disabled:opacity-50 ${
+                                p.verified === 'Known'
+                                  ? 'bg-emerald-50 hover:bg-emerald-100 text-emerald-800 border-emerald-200'
+                                  : 'bg-stone-100 hover:bg-stone-200 text-stone-600 border-stone-200'
+                              }`}
+                            >
+                              <UserCheck className="w-3.5 h-3.5" />
+                              <span>{p.verified}</span>
+                            </button>
+                          )}
+
+                          {!previewFields.funnelStage && (
+                            <select
+                              aria-label={`Funnel Stage for ${p.name} (expanded)`}
+                              disabled={isSaving}
+                              value={p.funnelStage}
+                              onChange={(e) => handleFunnelStageSelect(p, e.target.value as FunnelStage)}
+                              className={`px-2.5 py-1.5 rounded-xl text-xs font-bold border cursor-pointer disabled:opacity-50 ${funnelBadgeClasses(
+                                p.funnelStage
+                              )}`}
+                            >
+                              {FUNNEL_STAGE_OPTIONS.map((opt) => (
+                                <option key={opt.value || 'untagged'} value={opt.value} className="bg-white text-stone-800">
+                                  {opt.label}
+                                </option>
+                              ))}
+                            </select>
+                          )}
+
+                          {!previewFields.minor && (
+                            <select
+                              aria-label={`Minor status for ${p.name} (expanded)`}
+                              disabled={isSaving}
+                              value={p.minor || ''}
+                              onChange={(e) => {
+                                const nextMinor = e.target.value as MinorStatus;
+                                handleQuickUpdate(
+                                  p,
+                                  { minor: nextMinor },
+                                  nextMinor
+                                    ? `Updated Minor status for ${p.name} to "${nextMinor}" in Neon One.`
+                                    : `Cleared Minor status for ${p.name}.`
+                                );
+                              }}
+                              className={`px-2 py-1.5 rounded-xl text-xs font-bold border cursor-pointer disabled:opacity-50 ${minorBadgeClasses(
+                                p.minor || ''
+                              )}`}
+                            >
+                              {MINOR_OPTIONS.map((opt) => (
+                                <option key={opt.value || 'untagged'} value={opt.value} className="bg-white text-stone-800">
+                                  {opt.label}
+                                </option>
+                              ))}
+                            </select>
+                          )}
+
+                          {!previewFields.photoAlbum &&
+                            (p.photoAlbumUrl ? (
+                              <div className="inline-flex items-center rounded-xl border border-indigo-200 bg-indigo-50 overflow-hidden">
+                                <a
+                                  href={p.photoAlbumUrl}
+                                  target="_blank"
+                                  rel="noopener noreferrer"
+                                  className="px-2.5 py-1.5 text-indigo-700 hover:bg-indigo-100 inline-flex items-center gap-1 text-xs font-bold"
+                                >
+                                  <Camera className="w-3.5 h-3.5" />
+                                  <span>Photo Album</span>
+                                  <ExternalLink className="w-3 h-3" />
+                                </a>
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setPhotoModalTarget(p);
+                                    setPhotoUrlDraft(p.photoAlbumUrl || '');
+                                  }}
+                                  title="Edit Photo Album URL"
+                                  className="px-2 py-1.5 text-indigo-600 hover:bg-indigo-100 border-l border-indigo-200 cursor-pointer"
+                                >
+                                  <Pencil className="w-3 h-3" />
+                                </button>
+                              </div>
+                            ) : (
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setPhotoModalTarget(p);
+                                  setPhotoUrlDraft('');
+                                }}
+                                className="px-2.5 py-1.5 rounded-xl border border-dashed border-stone-300 text-stone-600 hover:text-indigo-700 hover:border-indigo-300 hover:bg-indigo-50/40 text-xs font-semibold inline-flex items-center gap-1 cursor-pointer"
+                              >
+                                <Camera className="w-3.5 h-3.5" />
+                                <span>Add Photo Album</span>
+                              </button>
+                            ))}
+
+                          {!previewFields.outreachActivity && (
+                            <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-indigo-50 text-indigo-800 border border-indigo-200 text-[11px] font-semibold">
+                              <MessageSquare className="w-3 h-3" />
+                              {p.outreachAttemptsCount > 0
+                                ? `${p.outreachAttemptsCount} outreach · ${p.lastOutreachDateFormatted}`
+                                : 'No outreach'}
+                              {p.totalActivitiesCount > 0
+                                ? ` · ${p.totalActivitiesCount} activities`
+                                : ''}
+                            </span>
+                          )}
+                        </div>
+                      </div>
+                    )}
+
+                    {/* Full Interests, Custom Interests & Always-Editable Special Interests Card */}
+                    <div className="p-3 rounded-xl bg-white border border-stone-200/80 space-y-2.5">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div className="flex items-center gap-1.5 font-bold text-stone-700 uppercase tracking-wider text-[10px]">
+                          <Target className="w-3.5 h-3.5 text-violet-600" />
+                          <span>Interests &amp; Special Interests (Neon One)</span>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => openSpecialInterestsEditor(p, false)}
+                          className="px-2.5 py-1 rounded-lg bg-amber-100 hover:bg-amber-200 text-amber-900 border border-amber-300 font-bold text-[11px] inline-flex items-center gap-1 cursor-pointer transition-colors"
+                        >
+                          <Star className="w-3 h-3 fill-amber-500 text-amber-600" />
+                          <span>
+                            {p.specialInterests && p.specialInterests.length > 0
+                              ? 'Edit Special Interests'
+                              : 'Add Special Interests'}
+                          </span>
+                        </button>
+                      </div>
+
+                      <div className="grid grid-cols-1 md:grid-cols-3 gap-3 pt-0.5">
+                        {/* Self-Selected Interests */}
+                        <div className="space-y-1">
+                          <p className="text-[10px] font-bold uppercase tracking-wider text-stone-500">
+                            Interests (Self-Selected)
+                          </p>
+                          {p.interests && p.interests.length > 0 ? (
+                            <div className="flex flex-wrap gap-1">
+                              {p.interests.map((int) => (
+                                <span
+                                  key={int}
+                                  className="px-2 py-0.5 rounded-full bg-stone-100 border border-stone-200 text-stone-700 text-[11px] font-medium"
+                                >
+                                  {int}
+                                </span>
+                              ))}
+                            </div>
+                          ) : (
+                            <p className="text-stone-400 italic">None selected</p>
+                          )}
+                        </div>
+
+                        {/* Custom Interests (Write-In Field 83) */}
+                        <div className="space-y-1">
+                          <p className="text-[10px] font-bold uppercase tracking-wider text-teal-700">
+                            Custom Interests (Write-In)
+                          </p>
+                          {p.customInterests ? (
+                            <p className="px-2.5 py-1 rounded-lg bg-teal-50/70 border border-teal-200/80 text-teal-950 font-medium whitespace-pre-wrap">
+                              {p.customInterests}
+                            </p>
+                          ) : (
+                            <p className="text-stone-400 italic">None</p>
+                          )}
+                        </div>
+
+                        {/* Staff-Selected Special Interests */}
+                        <div className="space-y-1">
+                          <p className="text-[10px] font-bold uppercase tracking-wider text-amber-800">
+                            Special Interests (Staff-Selected)
+                          </p>
+                          {p.specialInterests && p.specialInterests.length > 0 ? (
+                            <div className="flex flex-wrap gap-1">
+                              {p.specialInterests.map((si) => (
+                                <span
+                                  key={si}
+                                  className="px-2 py-0.5 rounded-full bg-amber-100 border border-amber-300 text-amber-950 text-[11px] font-bold inline-flex items-center gap-1"
+                                >
+                                  <Star className="w-2.5 h-2.5 fill-amber-500 text-amber-600" />
+                                  {si}
+                                </span>
+                              ))}
+                            </div>
+                          ) : (
+                            <p className="text-stone-400 italic">
+                              {p.funnelStage === 'Special Interests'
+                                ? 'None yet (required for Special Interests stage)'
+                                : 'None tagged yet'}
+                            </p>
+                          )}
+                        </div>
+                      </div>
+                    </div>
+
                     {/* Staff Notes + Native Pinned Note Bar */}
                     <div className="p-3 rounded-xl bg-white border border-stone-200/80 flex flex-col sm:flex-row sm:items-start justify-between gap-2.5">
                       <div className="space-y-1.5 flex-1">
@@ -2674,26 +3496,8 @@ export function StaffAttendanceReportsTab({
                         )}
                       </div>
 
-                      {/* Column 3: Interests + Retention Outreach History */}
+                      {/* Column 3: Retention Outreach History */}
                       <div className="space-y-2.5">
-                        {p.interests && p.interests.length > 0 && (
-                          <div>
-                            <p className="font-bold text-stone-700 uppercase tracking-wider text-[10px] mb-1">
-                              Interests
-                            </p>
-                            <div className="flex flex-wrap gap-1">
-                              {p.interests.map((int) => (
-                                <span
-                                  key={int}
-                                  className="px-2 py-0.5 rounded-full bg-white border border-stone-200 text-stone-700 text-[11px] font-medium"
-                                >
-                                  {int}
-                                </span>
-                              ))}
-                            </div>
-                          </div>
-                        )}
-
                         <div>
                           <p className="font-bold text-stone-700 uppercase tracking-wider text-[10px] mb-1">
                             Retention Outreach Logs ({p.outreachAttemptsCount})
@@ -2802,7 +3606,10 @@ export function StaffAttendanceReportsTab({
               <div className="space-y-2">
                 <div className="flex items-center justify-between">
                   <label className="text-xs font-extrabold uppercase tracking-wider text-stone-700">
-                    Choose 1 or more Special Interests
+                    {specialInterestsModal.settingFunnelStage ||
+                    specialInterestsModal.participant.funnelStage === 'Special Interests'
+                      ? 'Choose 1 or more Special Interests (Required)'
+                      : 'Choose Special Interests (Keeps current Funnel Stage)'}
                   </label>
                   <span className="text-[11px] font-mono text-stone-500">
                     {selectedSpecialInterests.length} selected
@@ -3412,38 +4219,88 @@ export function StaffAttendanceReportsTab({
                 )}
               </div>
 
-              {/* Special Interests Summary inside Drawer */}
-              {(drawerParticipant.funnelStage === 'Special Interests' ||
-                (drawerParticipant.specialInterests && drawerParticipant.specialInterests.length > 0)) && (
-                <div className="p-3 rounded-2xl bg-amber-50/70 border border-amber-200 flex flex-wrap items-center justify-between gap-2">
-                  <div className="flex flex-wrap items-center gap-1.5">
-                    <span className="text-[11px] font-extrabold uppercase tracking-wider text-amber-900 mr-1 inline-flex items-center gap-1">
-                      <Star className="w-3.5 h-3.5 fill-amber-500 text-amber-600" />
-                      Special Interests:
+              {/* Full Interests, Custom Interests & Always-Editable Special Interests Card inside Drawer */}
+              <div className="p-3.5 rounded-2xl bg-violet-50/40 border border-violet-200/80 space-y-3">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-xs font-extrabold uppercase tracking-wider text-violet-950 inline-flex items-center gap-1.5">
+                    <Target className="w-3.5 h-3.5 text-violet-600" />
+                    <span>Interests &amp; Special Interests</span>
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => openSpecialInterestsEditor(drawerParticipant, false)}
+                    className="px-2.5 py-1 rounded-lg bg-amber-500 hover:bg-amber-600 text-stone-950 text-[11px] font-extrabold inline-flex items-center gap-1 cursor-pointer shadow-2xs"
+                  >
+                    <Star className="w-3 h-3 fill-stone-950" />
+                    <span>
+                      {drawerParticipant.specialInterests && drawerParticipant.specialInterests.length > 0
+                        ? 'Edit Special Interests'
+                        : 'Add Special Interests'}
                     </span>
+                  </button>
+                </div>
+
+                {/* Staff-Selected Special Interests */}
+                <div className="space-y-1">
+                  <p className="text-[10px] font-bold uppercase tracking-wider text-amber-900">
+                    Special Interests (Staff-Selected)
+                  </p>
+                  <div className="flex flex-wrap items-center gap-1.5">
                     {drawerParticipant.specialInterests && drawerParticipant.specialInterests.length > 0 ? (
                       drawerParticipant.specialInterests.map((si) => (
                         <span
                           key={si}
-                          className="px-2 py-0.5 rounded-full bg-white border border-amber-300 text-amber-900 text-xs font-bold"
+                          className="px-2 py-0.5 rounded-full bg-amber-100 border border-amber-300 text-amber-950 text-xs font-bold inline-flex items-center gap-1"
                         >
+                          <Star className="w-2.5 h-2.5 fill-amber-500 text-amber-600" />
                           {si}
                         </span>
                       ))
                     ) : (
-                      <span className="text-xs text-amber-800 italic">None selected yet (required)</span>
+                      <span className="text-xs text-stone-500 italic">
+                        {drawerParticipant.funnelStage === 'Special Interests'
+                          ? 'None selected yet (required for Special Interests stage)'
+                          : 'None tagged yet — click Add Special Interests anytime'}
+                      </span>
                     )}
                   </div>
-                  <button
-                    type="button"
-                    onClick={() => openSpecialInterestsEditor(drawerParticipant, false)}
-                    className="px-2.5 py-1 rounded-lg bg-amber-600 hover:bg-amber-700 text-white text-[11px] font-bold inline-flex items-center gap-1 cursor-pointer"
-                  >
-                    <Pencil className="w-3 h-3" />
-                    <span>Edit</span>
-                  </button>
                 </div>
-              )}
+
+                {/* Self-Selected Interests */}
+                <div className="space-y-1 pt-1.5 border-t border-violet-200/60">
+                  <p className="text-[10px] font-bold uppercase tracking-wider text-stone-600">
+                    Interests (Self-Selected)
+                  </p>
+                  {drawerParticipant.interests && drawerParticipant.interests.length > 0 ? (
+                    <div className="flex flex-wrap gap-1.5">
+                      {drawerParticipant.interests.map((int) => (
+                        <span
+                          key={int}
+                          className="px-2 py-0.5 rounded-full bg-white border border-stone-200 text-stone-700 text-xs font-medium"
+                        >
+                          {int}
+                        </span>
+                      ))}
+                    </div>
+                  ) : (
+                    <span className="text-xs text-stone-400 italic">None selected</span>
+                  )}
+                </div>
+
+                {/* Custom Interests (Write-In Field 83) */}
+                <div className="space-y-1 pt-1.5 border-t border-violet-200/60">
+                  <p className="text-[10px] font-bold uppercase tracking-wider text-teal-800">
+                    Custom Interests (Write-In)
+                  </p>
+                  {drawerParticipant.customInterests ? (
+                    <p className="px-2.5 py-1.5 rounded-xl bg-white border border-teal-200 text-xs text-teal-950 font-medium whitespace-pre-wrap">
+                      {drawerParticipant.customInterests}
+                    </p>
+                  ) : (
+                    <span className="text-xs text-stone-400 italic">None</span>
+                  )}
+                </div>
+              </div>
 
               {/* Staff Notes Card inside Drawer */}
               <div className="p-3.5 rounded-2xl bg-amber-50/50 border border-amber-200/80 space-y-2">
@@ -3792,48 +4649,28 @@ export function StaffAttendanceReportsTab({
                 </p>
               </div>
 
-              {/* Section 3: Compact Context (Interests + Past Outreach) */}
-              {(drawerParticipant.interests.length > 0 || drawerParticipant.recentOutreach.length > 0) && (
+              {/* Section 3: Past Outreach Logs */}
+              {drawerParticipant.recentOutreach.length > 0 && (
                 <div className="pt-4 border-t border-stone-200 space-y-3 text-xs">
-                  {drawerParticipant.interests.length > 0 && (
-                    <div>
-                      <p className="font-bold text-stone-500 uppercase tracking-wider text-[10px] mb-1.5">
-                        Member Interests
-                      </p>
-                      <div className="flex flex-wrap gap-1.5">
-                        {drawerParticipant.interests.map((int) => (
-                          <span
-                            key={int}
-                            className="px-2 py-0.5 rounded-full bg-stone-100 text-stone-700 font-medium"
-                          >
-                            {int}
-                          </span>
-                        ))}
-                      </div>
-                    </div>
-                  )}
-
-                  {drawerParticipant.recentOutreach.length > 0 && (
-                    <div>
-                      <p className="font-bold text-stone-500 uppercase tracking-wider text-[10px] mb-1.5">
-                        Past Retention Outreach Logs ({drawerParticipant.outreachAttemptsCount})
-                      </p>
-                      <div className="space-y-1.5">
-                        {drawerParticipant.recentOutreach.map((log, i) => (
-                          <div
-                            key={`${log.activityId || i}-${log.date}`}
-                            className="p-2.5 rounded-xl bg-stone-50 border border-stone-200/80 space-y-0.5"
-                          >
-                            <div className="flex items-center justify-between gap-2">
-                              <span className="font-bold text-stone-800">{log.subject}</span>
-                              <span className="font-mono text-stone-500">{log.dateFormatted}</span>
-                            </div>
-                            {log.note && <p className="text-stone-600">{log.note}</p>}
+                  <div>
+                    <p className="font-bold text-stone-500 uppercase tracking-wider text-[10px] mb-1.5">
+                      Past Retention Outreach Logs ({drawerParticipant.outreachAttemptsCount})
+                    </p>
+                    <div className="space-y-1.5">
+                      {drawerParticipant.recentOutreach.map((log, i) => (
+                        <div
+                          key={`${log.activityId || i}-${log.date}`}
+                          className="p-2.5 rounded-xl bg-stone-50 border border-stone-200/80 space-y-0.5"
+                        >
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="font-bold text-stone-800">{log.subject}</span>
+                            <span className="font-mono text-stone-500">{log.dateFormatted}</span>
                           </div>
-                        ))}
-                      </div>
+                          {log.note && <p className="text-stone-600">{log.note}</p>}
+                        </div>
+                      ))}
                     </div>
-                  )}
+                  </div>
                 </div>
               )}
             </div>

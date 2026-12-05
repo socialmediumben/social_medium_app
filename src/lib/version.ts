@@ -1,4 +1,4 @@
-export const APP_VERSION = '5.4.0';
+export const APP_VERSION = '5.5.0';
 
 export interface ChangelogRelease {
   version: string;
@@ -8,6 +8,17 @@ export interface ChangelogRelease {
 }
 
 export const CHANGELOG: ChangelogRelease[] = [
+  {
+    version: '5.5.0',
+    date: '2026-12-05',
+    title: 'Full Profile Interests & Custom Interests, Always-Editable Special Interests & Customizable Row Fields',
+    changes: [
+      'Full Profile Interests & Custom Interests: Both the Expanded Row view and Slide-Over Profile/Outreach Drawer now always display self-selected Interests (Field 81), write-in Custom Interests (Field 83), and staff-selected Special Interests (Field 132) — and Custom Interests are now searchable across all reporting tabs.',
+      'Always-Editable Special Interests: Staff can add or edit a member\'s Special Interests directly from any row preview, expanded profile, or outreach drawer at any time without changing their Funnel Stage.',
+      'Combined Interests Filter & Sort in Filter Card: Added a deduplicated combined Interests filter popover (combining Interests + Special Interests with Any/All matching and Has Any / None quick toggles) plus "Most Interests First" and "Interests (A–Z)" sort options.',
+      'Customizable Preview / Inline vs. Expanded Row Fields: Added a "Row Fields" toggle drawer right inside the Filter/Sort card so each staff member can choose which fields (Verified, Funnel Stage, Minor, Interests, Special Interests, Staff Notes, Photo Album, Reach Out & Activity) appear inline on the compact row preview vs. only inside the expanded view — saved automatically per staff member.',
+    ],
+  },
   {
     version: '5.4.0',
     date: '2026-12-05',

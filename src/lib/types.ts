@@ -561,6 +561,7 @@ export interface RetentionParticipant {
   isMinor: boolean;
   specialInterests: string[];
   interests: string[];
+  customInterests?: string;
   totalCheckIns: number;
   firstCheckInDate?: string | null;
   firstCheckInDateFormatted?: string;
