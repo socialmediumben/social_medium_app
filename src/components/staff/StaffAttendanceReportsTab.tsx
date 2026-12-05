@@ -31,6 +31,13 @@ import {
   Pencil,
   Users,
   FileText,
+  StickyNote,
+  Activity,
+  Plus,
+  Trash2,
+  SlidersHorizontal,
+  Save,
+  Pin,
 } from 'lucide-react';
 import {
   MemberProfile,
@@ -39,11 +46,15 @@ import {
   RetentionParticipant,
   RetentionReportsSummary,
   RetentionUpdateInput,
+  RetentionMessageTemplate,
 } from '@/lib/types';
 import {
   fetchRetentionReports,
   updateRetentionParticipant,
   fetchNeonSystemUsers,
+  fetchStaffRetentionTemplates,
+  saveStaffRetentionTemplates,
+  resetStaffRetentionTemplates,
 } from '@/lib/neon';
 
 type QueueTab = 'hot' | 'lmbnt' | 'lqbnt' | 'atbnty' | 'snoozed_nope';
@@ -52,44 +63,45 @@ type FunnelFilter = 'All' | 'Untagged' | 'Special Interests' | 'Participant' | '
 type SnoozedSubFilter = 'all' | 'snoozed' | 'nope';
 type OutreachChannel = 'text' | 'call' | 'email' | 'in_person';
 
-interface MessageTemplate {
-  id: string;
-  label: string;
-  buckets: QueueTab[];
-  body: string;
-}
-
-const MESSAGE_TEMPLATES: MessageTemplate[] = [
+const DEFAULT_MESSAGE_TEMPLATES: RetentionMessageTemplate[] = [
   {
     id: 'lmbnt-checkin',
     label: 'Friendly Check-In (LMBNT)',
     buckets: ['lmbnt', 'hot'],
-    body: "Hey {FirstName}! It's Ilana from Social Medium Makerspace 👋 Saw you last came in for {LastCheckIn} on {LastDate} and wanted to check in — are you working on any fun projects lately? Would love to see you back in the space soon!",
+    body: "Hey {FirstName}! It's {StaffName} from Social Medium Makerspace 👋 Saw you last came in for {LastCheckIn} on {LastDate} and wanted to check in — are you working on any fun projects lately? Would love to see you back in the space soon!",
   },
   {
     id: 'lqbnt-reconnect',
     label: 'Quarterly Reconnect (LQBNT)',
     buckets: ['lqbnt', 'hot'],
-    body: "Hi {FirstName}! This is Ilana over at Social Medium Makerspace. It's been a little while since we saw you at {LastCheckIn} ({LastDate})! We've got awesome clubs and workshops coming up — let me know if there's anything you'd love to check out!",
+    body: "Hi {FirstName}! This is {StaffName} over at Social Medium Makerspace. It's been a little while since we saw you at {LastCheckIn} ({LastDate})! We've got awesome clubs and workshops coming up — let me know if there's anything you'd love to check out!",
   },
   {
     id: 'atbnty-winback',
     label: 'Long-Time No See (ATBNTY)',
     buckets: ['atbnty', 'snoozed_nope'],
-    body: "Hey {FirstName}! Ilana here from Social Medium Makerspace. We were thinking of you since it's been a while since your last visit ({LastDate})! So much new stuff has happened in the space — we'd love to welcome you back anytime you want to drop in!",
+    body: "Hey {FirstName}! {StaffName} here from Social Medium Makerspace. We were thinking of you since it's been a while since your last visit ({LastDate})! So much new stuff has happened in the space — we'd love to welcome you back anytime you want to drop in!",
   },
   {
     id: 'hot-followup',
     label: 'Hot Lead Follow-Up',
     buckets: ['hot'],
-    body: "Hey {FirstName}! Just following up from our last chat at Social Medium Makerspace — hope your week is going great! Let me know if you want to swing by for open hours or a club soon 🙌",
+    body: "Hey {FirstName}! {StaffName} here — just following up from our last chat at Social Medium Makerspace! Hope your week is going great. Let me know if you want to swing by for open hours or a club soon 🙌",
   },
   {
     id: 'hot-returned',
     label: 'Welcome Back! (Returned)',
     buckets: ['hot'],
-    body: "Hey {FirstName}! So awesome seeing you back at Social Medium for {LastCheckIn} on {LastDate} 🎉 Hope you had a great time — let me know if you want to get plugged into any upcoming clubs or projects!",
+    body: "Hey {FirstName}! It's {StaffName} — so awesome seeing you back at Social Medium for {LastCheckIn} on {LastDate} 🎉 Hope you had a great time! Let me know if you want to get plugged into any upcoming clubs or projects!",
   },
+];
+
+const MERGE_TAGS = [
+  { tag: '{FirstName}', desc: "Member's preferred/first name" },
+  { tag: '{StaffName}', desc: 'Your preferred/first name' },
+  { tag: '{LastCheckIn}', desc: 'Last club or makerspace visit' },
+  { tag: '{LastDate}', desc: 'Date of last check-in (MM-DD-YY)' },
+  { tag: '{Interests}', desc: "Member's Neon interests" },
 ];
 
 const FUNNEL_STAGE_OPTIONS: Array<{ value: FunnelStage; label: string }> = [
@@ -125,33 +137,45 @@ function getGoogleVoiceCallUrl(rawPhone: string): string | null {
   return `https://voice.google.com/u/0/calls?a=nc,${encodeURIComponent(e164)}`;
 }
 
-function fillTemplate(templateBody: string, p: RetentionParticipant): string {
+function fillTemplate(
+  templateBody: string,
+  p: RetentionParticipant,
+  staffFirstName: string
+): string {
   const firstName = (p.preferredName || p.firstName || p.name.split(' ')[0] || 'friend').trim();
   const lastCheckIn = p.lastCheckInSubject
     ? p.lastCheckInSubject.replace(/\s*check-in$/i, '').trim() || 'the makerspace'
     : 'the makerspace';
   const lastDate = p.lastCheckInDateFormatted || 'your last visit';
+  const interests =
+    p.interests && p.interests.length > 0 ? p.interests.slice(0, 3).join(', ') : 'making cool stuff';
 
   return templateBody
     .replace(/\{FirstName\}/g, firstName)
+    .replace(/\{StaffName\}/g, staffFirstName || 'the team')
     .replace(/\{LastCheckIn\}/g, lastCheckIn)
-    .replace(/\{LastDate\}/g, lastDate);
+    .replace(/\{LastDate\}/g, lastDate)
+    .replace(/\{Interests\}/g, interests);
 }
 
-function getDefaultTemplateForParticipant(p: RetentionParticipant): MessageTemplate {
+function getDefaultTemplateForParticipant(
+  p: RetentionParticipant,
+  templates: RetentionMessageTemplate[]
+): RetentionMessageTemplate {
+  const list = templates.length > 0 ? templates : DEFAULT_MESSAGE_TEMPLATES;
   if (p.bucket === 'hot' && p.returnedSinceOutreach) {
-    return MESSAGE_TEMPLATES.find((t) => t.id === 'hot-returned') || MESSAGE_TEMPLATES[0];
+    return list.find((t) => t.id === 'hot-returned') || list[0];
   }
   if (p.bucket === 'hot') {
-    return MESSAGE_TEMPLATES.find((t) => t.id === 'hot-followup') || MESSAGE_TEMPLATES[0];
+    return list.find((t) => t.id === 'hot-followup') || list[0];
   }
   if (p.bucket === 'lqbnt') {
-    return MESSAGE_TEMPLATES.find((t) => t.id === 'lqbnt-reconnect') || MESSAGE_TEMPLATES[1];
+    return list.find((t) => t.id === 'lqbnt-reconnect') || list.find((t) => t.buckets?.includes('lqbnt')) || list[0];
   }
   if (p.bucket === 'atbnty') {
-    return MESSAGE_TEMPLATES.find((t) => t.id === 'atbnty-winback') || MESSAGE_TEMPLATES[2];
+    return list.find((t) => t.id === 'atbnty-winback') || list.find((t) => t.buckets?.includes('atbnty')) || list[0];
   }
-  return MESSAGE_TEMPLATES[0];
+  return list.find((t) => t.id === 'lmbnt-checkin') || list.find((t) => t.buckets?.includes('lmbnt')) || list[0];
 }
 
 function funnelBadgeClasses(stage: FunnelStage): string {
@@ -198,10 +222,23 @@ export function StaffAttendanceReportsTab({ staffMember }: StaffAttendanceReport
   const [photoModalTarget, setPhotoModalTarget] = useState<RetentionParticipant | null>(null);
   const [photoUrlDraft, setPhotoUrlDraft] = useState<string>('');
 
+  // Quick Staff Notes Modal (for row icon click)
+  const [notesModalTarget, setNotesModalTarget] = useState<RetentionParticipant | null>(null);
+  const [notesModalDraft, setNotesModalDraft] = useState<string>('');
+
+  // Per-Staff Personal Templates State
+  const [templates, setTemplates] = useState<RetentionMessageTemplate[]>(DEFAULT_MESSAGE_TEMPLATES);
+  const [hasCustomTemplates, setHasCustomTemplates] = useState<boolean>(false);
+  const [isTemplateManagerOpen, setIsTemplateManagerOpen] = useState<boolean>(false);
+  const [templateEditorDrafts, setTemplateEditorDrafts] = useState<RetentionMessageTemplate[]>([]);
+  const [isSavingTemplates, setIsSavingTemplates] = useState<boolean>(false);
+
   // Google Voice Outreach Drawer State
   const [drawerParticipantId, setDrawerParticipantId] = useState<string | null>(null);
-  const [selectedTemplateId, setSelectedTemplateId] = useState<string>(MESSAGE_TEMPLATES[0].id);
+  const [selectedTemplateId, setSelectedTemplateId] = useState<string>(DEFAULT_MESSAGE_TEMPLATES[0].id);
   const [messageDraft, setMessageDraft] = useState<string>('');
+  const [drawerStaffNotesDraft, setDrawerStaffNotesDraft] = useState<string>('');
+  const [isSavingDrawerNotes, setIsSavingDrawerNotes] = useState<boolean>(false);
   const [outreachChannel, setOutreachChannel] = useState<OutreachChannel>('text');
   const [outreachNote, setOutreachNote] = useState<string>('');
   const [customCooldownDays, setCustomCooldownDays] = useState<number>(30);
@@ -220,6 +257,47 @@ export function StaffAttendanceReportsTab({ staffMember }: StaffAttendanceReport
       setToast((prev) => (prev?.message === message ? null : prev));
     }, 4500);
   }, []);
+
+  // Preferred-name-first staff display names
+  const staffFirstName = useMemo(() => {
+    if (!staffMember) return 'the team';
+    return (
+      staffMember.preferredName?.trim() ||
+      staffMember.firstName?.trim() ||
+      staffMember.name?.trim().split(' ')[0] ||
+      'the team'
+    );
+  }, [staffMember]);
+
+  const staffDisplayName = useMemo(() => {
+    if (!staffMember) return 'Staff';
+    if (staffMember.preferredName && staffMember.lastName) {
+      return `${staffMember.preferredName} ${staffMember.lastName}`;
+    }
+    return staffMember.name || staffMember.preferredName || 'Staff';
+  }, [staffMember]);
+
+  const staffStorageId = useMemo(() => {
+    return staffMember?.accountId || staffMember?.email || staffMember?.name || 'default-staff';
+  }, [staffMember]);
+
+  // Load this staff member's personal mail-merge templates
+  useEffect(() => {
+    let active = true;
+    fetchStaffRetentionTemplates(staffStorageId).then((saved) => {
+      if (!active) return;
+      if (saved && saved.length > 0) {
+        setTemplates(saved);
+        setHasCustomTemplates(true);
+      } else {
+        setTemplates(DEFAULT_MESSAGE_TEMPLATES);
+        setHasCustomTemplates(false);
+      }
+    });
+    return () => {
+      active = false;
+    };
+  }, [staffStorageId]);
 
   // Resolve logged-in staff member's Neon System User ID
   useEffect(() => {
@@ -282,14 +360,6 @@ export function StaffAttendanceReportsTab({ staffMember }: StaffAttendanceReport
     loadReports(false);
   }, [loadReports]);
 
-  const staffDisplayName = useMemo(() => {
-    if (!staffMember) return 'Staff';
-    if (staffMember.preferredName && staffMember.lastName) {
-      return `${staffMember.preferredName} ${staffMember.lastName}`;
-    }
-    return staffMember.name || staffMember.preferredName || 'Staff';
-  }, [staffMember]);
-
   // Helper to apply an updated participant from server response into local state
   const applyServerUpdate = useCallback(
     (
@@ -348,10 +418,11 @@ export function StaffAttendanceReportsTab({ staffMember }: StaffAttendanceReport
 
   // Open Outreach Drawer for a participant
   const openDrawer = (participant: RetentionParticipant) => {
-    const defaultTpl = getDefaultTemplateForParticipant(participant);
+    const defaultTpl = getDefaultTemplateForParticipant(participant, templates);
     setDrawerParticipantId(participant.accountId);
     setSelectedTemplateId(defaultTpl.id);
-    setMessageDraft(fillTemplate(defaultTpl.body, participant));
+    setMessageDraft(fillTemplate(defaultTpl.body, participant, staffFirstName));
+    setDrawerStaffNotesDraft(participant.staffNotes || '');
     setOutreachChannel(participant.phone ? 'text' : 'email');
     setOutreachNote('');
     setCustomCooldownDays(participant.recommendedCooldownDays || 30);
@@ -362,6 +433,85 @@ export function StaffAttendanceReportsTab({ staffMember }: StaffAttendanceReport
     () => participants.find((p) => p.accountId === drawerParticipantId) || null,
     [participants, drawerParticipantId]
   );
+
+  // Open Personal Template Manager Modal
+  const openTemplateManager = () => {
+    setTemplateEditorDrafts(templates.map((t) => ({ ...t })));
+    setIsTemplateManagerOpen(true);
+  };
+
+  const handleSaveTemplateManager = async () => {
+    const cleaned = templateEditorDrafts
+      .map((t, idx) => ({
+        ...t,
+        id: t.id || `tpl_${Date.now()}_${idx}`,
+        label: t.label.trim(),
+        body: t.body.trim(),
+      }))
+      .filter((t) => t.label && t.body);
+
+    if (cleaned.length === 0) {
+      showToast('error', 'Please keep at least one template with a title and message body.');
+      return;
+    }
+
+    setIsSavingTemplates(true);
+    try {
+      const res = await saveStaffRetentionTemplates(staffStorageId, cleaned, staffDisplayName);
+      setTemplates(res.templates);
+      setHasCustomTemplates(true);
+      setIsTemplateManagerOpen(false);
+
+      // Refresh active drawer preview if open
+      if (drawerParticipant) {
+        const match = res.templates.find((t) => t.id === selectedTemplateId) || res.templates[0];
+        if (match) {
+          setSelectedTemplateId(match.id);
+          setMessageDraft(fillTemplate(match.body, drawerParticipant, staffFirstName));
+        }
+      }
+
+      if (res.success) {
+        showToast('success', `Saved ${staffFirstName}'s personal message templates!`);
+      } else {
+        showToast('error', res.error || 'Saved locally, but cloud sync had an issue.');
+      }
+    } finally {
+      setIsSavingTemplates(false);
+    }
+  };
+
+  const handleResetTemplatesToDefault = async () => {
+    setIsSavingTemplates(true);
+    try {
+      await resetStaffRetentionTemplates(staffStorageId);
+      setTemplates(DEFAULT_MESSAGE_TEMPLATES);
+      setTemplateEditorDrafts(DEFAULT_MESSAGE_TEMPLATES.map((t) => ({ ...t })));
+      setHasCustomTemplates(false);
+      if (drawerParticipant) {
+        const def = getDefaultTemplateForParticipant(drawerParticipant, DEFAULT_MESSAGE_TEMPLATES);
+        setSelectedTemplateId(def.id);
+        setMessageDraft(fillTemplate(def.body, drawerParticipant, staffFirstName));
+      }
+      showToast('success', 'Reset your personal templates back to default starter templates.');
+    } finally {
+      setIsSavingTemplates(false);
+    }
+  };
+
+  const handleSaveDrawerStaffNotes = async () => {
+    if (!drawerParticipant) return;
+    setIsSavingDrawerNotes(true);
+    try {
+      await handleQuickUpdate(
+        drawerParticipant,
+        { staffNotes: drawerStaffNotesDraft.trim() },
+        `Saved Staff Notes for ${drawerParticipant.name} in Neon One.`
+      );
+    } finally {
+      setIsSavingDrawerNotes(false);
+    }
+  };
 
   const handleCopyText = async (text: string, type: 'message' | 'phone') => {
     try {
@@ -398,11 +548,13 @@ export function StaffAttendanceReportsTab({ staffMember }: StaffAttendanceReport
     setIsSubmittingDrawer(true);
 
     try {
+      const notesChanged = drawerStaffNotesDraft.trim() !== (drawerParticipant.staffNotes || '').trim();
       const payload: RetentionUpdateInput = {
         accountId: drawerParticipant.accountId,
         logOutreach: true,
         outreachChannel,
         outreachNote: outreachNote.trim() || undefined,
+        staffNotes: notesChanged ? drawerStaffNotesDraft.trim() : undefined,
         staffName: staffDisplayName,
         staffSystemUserId,
         reportSource: drawerParticipant.bucket,
@@ -412,19 +564,26 @@ export function StaffAttendanceReportsTab({ staffMember }: StaffAttendanceReport
       if (outcome === 'hot') {
         payload.leadStatus = 'Hot';
         payload.clearCooldown = true;
-        toastMsg = `🔥 Marked ${drawerParticipant.name} as Hot Lead & logged outreach in Neon One.`;
+        payload.outcomeLabel = 'Marked Hot';
+        toastMsg = `🔥 Marked ${drawerParticipant.name} as Hot Lead & logged activity in Neon One.`;
       } else if (outcome === 'cold') {
         payload.leadStatus = 'Cold';
         payload.cooldownDays = customCooldownDays;
-        toastMsg = `❄️ Marked ${drawerParticipant.name} as Cold (${customCooldownDays}d cooldown) & logged outreach.`;
+        payload.outcomeLabel = `Marked Cold (${customCooldownDays}d)`;
+        toastMsg = `❄️ Marked ${drawerParticipant.name} as Cold (${customCooldownDays}d cooldown) & logged activity.`;
       } else if (outcome === 'nope') {
         payload.funnelStage = 'Nope';
-        toastMsg = `🚫 Marked ${drawerParticipant.name} as Nope (permanently excluded from reports).`;
+        payload.outcomeLabel = 'Marked Nope';
+        toastMsg = `🚫 Marked ${drawerParticipant.name} as Nope (excluded) & logged activity.`;
       } else if (outcome === 'clear_hot') {
         payload.leadStatus = '';
         payload.clearCooldown = true;
-        toastMsg = `✅ Cleared Hot Lead status for ${drawerParticipant.name} & logged follow-up.`;
+        payload.outcomeLabel = drawerParticipant.returnedSinceOutreach
+          ? 'Graduated Returned Hot Lead'
+          : 'Hot Lead Cleared';
+        toastMsg = `✅ Cleared Hot Lead status for ${drawerParticipant.name} & logged activity.`;
       } else {
+        payload.outcomeLabel = 'Attempt Logged';
         toastMsg = `📝 Logged outreach attempt for ${drawerParticipant.name} in Neon One.`;
       }
 
@@ -438,7 +597,12 @@ export function StaffAttendanceReportsTab({ staffMember }: StaffAttendanceReport
       showToast('success', toastMsg);
 
       // Close drawer if the participant moved out of the current queue
-      if (outcome === 'cold' || outcome === 'nope' || outcome === 'clear_hot' || (outcome === 'hot' && activeQueue !== 'hot')) {
+      if (
+        outcome === 'cold' ||
+        outcome === 'nope' ||
+        outcome === 'clear_hot' ||
+        (outcome === 'hot' && activeQueue !== 'hot')
+      ) {
         setDrawerParticipantId(null);
       } else {
         setOutreachNote('');
@@ -448,7 +612,7 @@ export function StaffAttendanceReportsTab({ staffMember }: StaffAttendanceReport
     }
   };
 
-  // Queue-level counts (computed dynamically from participants so inline updates reflect instantaneously)
+  // Queue-level counts
   const queueCounts = useMemo(() => {
     const counts = {
       hot: 0,
@@ -474,7 +638,7 @@ export function StaffAttendanceReportsTab({ staffMember }: StaffAttendanceReport
     return counts;
   }, [participants]);
 
-  // Participants in the currently selected queue (before Verified / Funnel / Search filters)
+  // Participants in the currently selected queue
   const queueParticipants = useMemo(() => {
     return participants.filter((p) => {
       if (activeQueue === 'snoozed_nope') {
@@ -486,7 +650,6 @@ export function StaffAttendanceReportsTab({ staffMember }: StaffAttendanceReport
     });
   }, [participants, activeQueue, snoozedSubFilter]);
 
-  // Verified breakdown inside current queue (for filter pill badges)
   const queueVerifiedCounts = useMemo(() => {
     let known = 0;
     let unknown = 0;
@@ -497,7 +660,6 @@ export function StaffAttendanceReportsTab({ staffMember }: StaffAttendanceReport
     return { known, unknown, all: queueParticipants.length };
   }, [queueParticipants]);
 
-  // Filtered participants list
   const filteredParticipants = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
     return queueParticipants.filter((p) => {
@@ -517,6 +679,9 @@ export function StaffAttendanceReportsTab({ staffMember }: StaffAttendanceReport
           p.email,
           p.phone,
           p.lastCheckInSubject,
+          p.lastActivitySubject,
+          p.staffNotes,
+          p.pinnedNote,
           p.funnelStage,
           p.accountId,
           ...(p.interests || []),
@@ -577,7 +742,7 @@ export function StaffAttendanceReportsTab({ staffMember }: StaffAttendanceReport
             </span>
           </div>
           <p className="text-xs sm:text-sm text-stone-300 max-w-2xl">
-            Work through rolling check-in retention queues (<strong>Hot Leads → LMBNT → LQBNT → ATBNTY</strong>), triage Known/Unknown visitors, update Funnel Stages, and reach out via <strong>Google Voice</strong>.
+            Work through rolling check-in retention queues (<strong>Hot Leads → LMBNT → LQBNT → ATBNTY</strong>), view recent staff activities &amp; notes, and reach out via <strong>Google Voice</strong>.
           </p>
           {summary && (
             <div className="flex flex-wrap items-center gap-3 pt-1 text-[11px] text-stone-400 font-mono">
@@ -600,7 +765,16 @@ export function StaffAttendanceReportsTab({ staffMember }: StaffAttendanceReport
           )}
         </div>
 
-        <div className="flex items-center gap-2 self-start lg:self-auto shrink-0">
+        <div className="flex flex-wrap items-center gap-2 self-start lg:self-auto shrink-0">
+          <button
+            type="button"
+            onClick={openTemplateManager}
+            className="px-3.5 py-2 rounded-xl text-xs font-semibold bg-indigo-500/25 hover:bg-indigo-500/40 text-indigo-100 border border-indigo-400/30 flex items-center gap-2 transition-colors cursor-pointer"
+          >
+            <SlidersHorizontal className="w-3.5 h-3.5" />
+            <span>My Templates{hasCustomTemplates ? ' ✓' : ''}</span>
+          </button>
+
           <button
             type="button"
             onClick={() => loadReports(true)}
@@ -655,7 +829,6 @@ export function StaffAttendanceReportsTab({ staffMember }: StaffAttendanceReport
 
       {/* Priority Queue Tabs */}
       <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-2.5">
-        {/* 1. Hot Leads */}
         <button
           type="button"
           onClick={() => setActiveQueue('hot')}
@@ -691,7 +864,6 @@ export function StaffAttendanceReportsTab({ staffMember }: StaffAttendanceReport
           </div>
         </button>
 
-        {/* 2. LMBNT */}
         <button
           type="button"
           onClick={() => setActiveQueue('lmbnt')}
@@ -719,7 +891,6 @@ export function StaffAttendanceReportsTab({ staffMember }: StaffAttendanceReport
           </p>
         </button>
 
-        {/* 3. LQBNT */}
         <button
           type="button"
           onClick={() => setActiveQueue('lqbnt')}
@@ -747,7 +918,6 @@ export function StaffAttendanceReportsTab({ staffMember }: StaffAttendanceReport
           </p>
         </button>
 
-        {/* 4. ATBNTY */}
         <button
           type="button"
           onClick={() => setActiveQueue('atbnty')}
@@ -775,7 +945,6 @@ export function StaffAttendanceReportsTab({ staffMember }: StaffAttendanceReport
           </p>
         </button>
 
-        {/* 5. Snoozed / Nope */}
         <button
           type="button"
           onClick={() => setActiveQueue('snoozed_nope')}
@@ -822,7 +991,6 @@ export function StaffAttendanceReportsTab({ staffMember }: StaffAttendanceReport
         {/* Filters Row */}
         <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
           <div className="flex flex-wrap items-center gap-2">
-            {/* Verified Filter Pill Group */}
             <div className="inline-flex items-center p-1 rounded-xl bg-stone-100 border border-stone-200">
               {(
                 [
@@ -855,7 +1023,6 @@ export function StaffAttendanceReportsTab({ staffMember }: StaffAttendanceReport
               ))}
             </div>
 
-            {/* Funnel Stage Dropdown Filter */}
             <select
               aria-label="Filter by Funnel Stage"
               value={funnelFilter}
@@ -870,7 +1037,6 @@ export function StaffAttendanceReportsTab({ staffMember }: StaffAttendanceReport
               <option value="Leader">Funnel: Leader</option>
             </select>
 
-            {/* Snoozed vs Nope Sub-filter */}
             {activeQueue === 'snoozed_nope' && (
               <div className="inline-flex items-center p-1 rounded-xl bg-stone-100 border border-stone-200">
                 {(
@@ -897,14 +1063,13 @@ export function StaffAttendanceReportsTab({ staffMember }: StaffAttendanceReport
             )}
           </div>
 
-          {/* Search Input */}
           <div className="relative flex-1 lg:max-w-xs">
             <Search className="w-4 h-4 text-stone-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
             <input
               type="text"
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
-              placeholder="Search name, phone, email, club..."
+              placeholder="Search name, phone, notes, club..."
               className="w-full pl-9 pr-8 py-2 rounded-xl border border-stone-200 bg-stone-50/70 focus:bg-white text-xs sm:text-sm text-stone-800 placeholder:text-stone-400 focus:outline-none focus:ring-2 focus:ring-indigo-500/30"
             />
             {searchQuery && (
@@ -928,7 +1093,7 @@ export function StaffAttendanceReportsTab({ staffMember }: StaffAttendanceReport
             Building Retention Queues from Neon One...
           </p>
           <p className="text-xs text-stone-500 max-w-md mx-auto">
-            Analyzing Space &amp; Club Check-Ins, Outreach Logs, and Member Custom Fields. First load takes ~6–10 seconds and is cached for 5 minutes.
+            Analyzing Space &amp; Club Check-Ins, Recent Staff Activities, Outreach Logs, and Member Custom Fields. First load takes ~6–10 seconds and is cached for 5 minutes.
           </p>
         </div>
       ) : loadError ? (
@@ -981,7 +1146,7 @@ export function StaffAttendanceReportsTab({ staffMember }: StaffAttendanceReport
               {filteredParticipants.length === 1 ? 'participant' : 'participants'}
             </span>
             <span className="hidden sm:inline">
-              Click any check-in date to expand their last 5 check-ins
+              Click any check-in pill to expand last 5 check-ins, staff activities &amp; notes
             </span>
           </div>
 
@@ -989,6 +1154,7 @@ export function StaffAttendanceReportsTab({ staffMember }: StaffAttendanceReport
             const isSaving = Boolean(savingAccountIds[p.accountId]);
             const isExpanded = Boolean(expandedRows[p.accountId]);
             const hasPhone = Boolean(toE164Phone(p.phone));
+            const hasNotes = Boolean(p.staffNotes || p.pinnedNote);
 
             return (
               <div
@@ -1016,7 +1182,6 @@ export function StaffAttendanceReportsTab({ staffMember }: StaffAttendanceReport
                         </span>
                       )}
 
-                      {/* Hot Lead Special Callout Badges */}
                       {p.bucket === 'hot' && p.returnedSinceOutreach && (
                         <span className="px-2.5 py-0.5 rounded-full bg-emerald-100 text-emerald-800 border border-emerald-200 text-[11px] font-extrabold inline-flex items-center gap-1">
                           🎉 Returned!
@@ -1044,8 +1209,8 @@ export function StaffAttendanceReportsTab({ staffMember }: StaffAttendanceReport
                       )}
                     </div>
 
-                    {/* Contact + Attempts Row */}
-                    <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-stone-500">
+                    {/* Contact + Attempts + Recent Activity Badges */}
+                    <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 text-xs text-stone-500">
                       {p.phone ? (
                         <span className="inline-flex items-center gap-1 text-stone-700 font-medium">
                           <Phone className="w-3 h-3 text-stone-400" />
@@ -1058,7 +1223,7 @@ export function StaffAttendanceReportsTab({ staffMember }: StaffAttendanceReport
                         </span>
                       )}
                       {p.email && (
-                        <span className="inline-flex items-center gap-1 truncate max-w-[220px]">
+                        <span className="inline-flex items-center gap-1 truncate max-w-[200px]">
                           <Mail className="w-3 h-3 text-stone-400 shrink-0" />
                           <span className="truncate">{p.email}</span>
                         </span>
@@ -1072,10 +1237,36 @@ export function StaffAttendanceReportsTab({ staffMember }: StaffAttendanceReport
                       >
                         <MessageSquare className="w-3 h-3" />
                         {p.outreachAttemptsCount > 0
-                          ? `${p.outreachAttemptsCount} ${p.outreachAttemptsCount === 1 ? 'attempt' : 'attempts'} · Last: ${p.lastOutreachDateFormatted}`
-                          : 'No outreach yet'}
+                          ? `${p.outreachAttemptsCount} ${p.outreachAttemptsCount === 1 ? 'attempt' : 'attempts'} · ${p.lastOutreachDateFormatted}`
+                          : 'No outreach'}
                       </span>
+
+                      {p.totalActivitiesCount > 0 && (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setExpandedRows((prev) => ({ ...prev, [p.accountId]: !prev[p.accountId] }))
+                          }
+                          title={`Recent staff activity: ${p.lastActivitySubject} (${p.lastActivityDateFormatted})`}
+                          className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-semibold bg-amber-50 text-amber-800 border border-amber-200 hover:bg-amber-100 transition-colors cursor-pointer"
+                        >
+                          <Activity className="w-3 h-3" />
+                          <span>
+                            {p.totalActivitiesCount} {p.totalActivitiesCount === 1 ? 'activity' : 'activities'} · {p.lastActivityDateFormatted}
+                          </span>
+                        </button>
+                      )}
                     </div>
+
+                    {/* Inline Staff Note Snippet if present */}
+                    {(p.staffNotes || p.pinnedNote) && (
+                      <p className="text-[11px] text-stone-600 line-clamp-1 flex items-center gap-1.5 pt-0.5">
+                        <StickyNote className="w-3 h-3 text-amber-500 shrink-0" />
+                        <span className="truncate">
+                          {p.staffNotes || p.pinnedNote}
+                        </span>
+                      </p>
+                    )}
                   </div>
 
                   {/* Middle: Last Check-In (Expandable) */}
@@ -1084,8 +1275,8 @@ export function StaffAttendanceReportsTab({ staffMember }: StaffAttendanceReport
                     onClick={() =>
                       setExpandedRows((prev) => ({ ...prev, [p.accountId]: !prev[p.accountId] }))
                     }
-                    className="flex items-center justify-between lg:justify-start gap-2.5 px-3 py-2 rounded-xl bg-stone-50 hover:bg-stone-100 border border-stone-200/80 text-left transition-colors cursor-pointer lg:min-w-[235px]"
-                    title="Click to view last 5 check-ins & outreach history"
+                    className="flex items-center justify-between lg:justify-start gap-2.5 px-3 py-2 rounded-xl bg-stone-50 hover:bg-stone-100 border border-stone-200/80 text-left transition-colors cursor-pointer lg:min-w-[225px]"
+                    title="Click to expand last 5 check-ins, staff activities & notes"
                   >
                     <div className="min-w-0">
                       {p.lastCheckInDateFormatted ? (
@@ -1108,7 +1299,7 @@ export function StaffAttendanceReportsTab({ staffMember }: StaffAttendanceReport
                             >
                               {p.lastCheckInType === 'club' ? 'Club' : 'Space'}
                             </span>
-                            <span className="text-[11px] text-stone-600 truncate max-w-[140px]">
+                            <span className="text-[11px] text-stone-600 truncate max-w-[130px]">
                               {p.lastCheckInSubject || 'Check-In'}
                             </span>
                           </div>
@@ -1125,9 +1316,9 @@ export function StaffAttendanceReportsTab({ staffMember }: StaffAttendanceReport
                     </div>
                   </button>
 
-                  {/* Right: Inline Controls (Verified Toggle, Funnel Stage, Photo Album, Reach Out) */}
+                  {/* Right: Inline Controls */}
                   <div className="flex flex-wrap items-center gap-2 shrink-0">
-                    {/* 1-Click Verified Pill Toggle */}
+                    {/* 1-Click Verified Toggle */}
                     <button
                       type="button"
                       disabled={isSaving}
@@ -1150,17 +1341,25 @@ export function StaffAttendanceReportsTab({ staffMember }: StaffAttendanceReport
                       <span>{p.verified}</span>
                     </button>
 
-                    {/* Inline Funnel Stage Dropdown */}
+                    {/* Inline Funnel Stage Dropdown (Selecting Nope also logs a Neon Activity!) */}
                     <select
                       aria-label={`Funnel Stage for ${p.name}`}
                       disabled={isSaving}
                       value={p.funnelStage}
                       onChange={(e) => {
                         const nextStage = e.target.value as FunnelStage;
+                        const isMarkingNope = nextStage === 'Nope';
                         handleQuickUpdate(
                           p,
-                          { funnelStage: nextStage },
-                          nextStage
+                          {
+                            funnelStage: nextStage,
+                            logOutreach: isMarkingNope,
+                            outcomeLabel: isMarkingNope ? 'Marked Nope' : undefined,
+                            outreachChannel: isMarkingNope ? 'other' : undefined,
+                          },
+                          isMarkingNope
+                            ? `🚫 Marked ${p.name} as Nope & logged activity in Neon One.`
+                            : nextStage
                             ? `${p.name} moved to Funnel Stage "${nextStage}".`
                             : `Cleared Funnel Stage for ${p.name}.`
                         );
@@ -1175,6 +1374,23 @@ export function StaffAttendanceReportsTab({ staffMember }: StaffAttendanceReport
                         </option>
                       ))}
                     </select>
+
+                    {/* Quick Staff Notes Button */}
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setNotesModalTarget(p);
+                        setNotesModalDraft(p.staffNotes || '');
+                      }}
+                      title={p.staffNotes ? `Staff Notes: ${p.staffNotes}` : 'Add Staff Notes'}
+                      className={`p-1.5 rounded-xl border transition-colors cursor-pointer ${
+                        hasNotes
+                          ? 'bg-amber-50 hover:bg-amber-100 text-amber-700 border-amber-200'
+                          : 'border-dashed border-stone-300 text-stone-400 hover:text-amber-700 hover:border-amber-300 hover:bg-amber-50/40'
+                      }`}
+                    >
+                      <StickyNote className="w-4 h-4" />
+                    </button>
 
                     {/* Photo Album Icon / Link */}
                     {p.photoAlbumUrl ? (
@@ -1214,7 +1430,7 @@ export function StaffAttendanceReportsTab({ staffMember }: StaffAttendanceReport
                       </button>
                     )}
 
-                    {/* Quick Un-snooze / Restore for Snoozed & Nope tab */}
+                    {/* Quick Un-snooze / Restore (also logs a Neon Activity!) */}
                     {p.bucket === 'snoozed' && (
                       <button
                         type="button"
@@ -1222,8 +1438,14 @@ export function StaffAttendanceReportsTab({ staffMember }: StaffAttendanceReport
                         onClick={() =>
                           handleQuickUpdate(
                             p,
-                            { leadStatus: '', clearCooldown: true },
-                            `Un-snoozed ${p.name} — returned to active retention queue.`
+                            {
+                              leadStatus: '',
+                              clearCooldown: true,
+                              logOutreach: true,
+                              outcomeLabel: 'Un-snoozed',
+                              outreachChannel: 'other',
+                            },
+                            `Un-snoozed ${p.name} & logged activity in Neon One.`
                           )
                         }
                         className="px-2.5 py-1.5 rounded-xl bg-sky-600 hover:bg-sky-700 text-white text-xs font-bold inline-flex items-center gap-1 cursor-pointer disabled:opacity-50"
@@ -1239,8 +1461,13 @@ export function StaffAttendanceReportsTab({ staffMember }: StaffAttendanceReport
                         onClick={() =>
                           handleQuickUpdate(
                             p,
-                            { funnelStage: '' },
-                            `Restored ${p.name} from Nope — Funnel Stage cleared.`
+                            {
+                              funnelStage: '',
+                              logOutreach: true,
+                              outcomeLabel: 'Restored from Nope',
+                              outreachChannel: 'other',
+                            },
+                            `Restored ${p.name} from Nope & logged activity in Neon One.`
                           )
                         }
                         className="px-2.5 py-1.5 rounded-xl bg-stone-700 hover:bg-stone-800 text-white text-xs font-bold inline-flex items-center gap-1 cursor-pointer disabled:opacity-50"
@@ -1266,94 +1493,167 @@ export function StaffAttendanceReportsTab({ staffMember }: StaffAttendanceReport
                   </div>
                 </div>
 
-                {/* Expandable Detail Strip (Last 5 Check-Ins, Interests, Recent Outreach) */}
+                {/* Expandable Detail Strip (Check-Ins, Recent Staff Activities, Staff Notes, Outreach) */}
                 {isExpanded && (
-                  <div className="px-4 pb-4 pt-3 border-t border-stone-100 bg-stone-50/70 rounded-b-2xl grid grid-cols-1 md:grid-cols-2 gap-4 text-xs">
-                    {/* Recent Check-Ins */}
-                    <div className="space-y-1.5">
-                      <p className="font-bold text-stone-700 uppercase tracking-wider text-[10px]">
-                        Last {p.recentCheckIns.length} Check-Ins ({p.totalCheckIns} total)
-                      </p>
-                      {p.recentCheckIns.length === 0 ? (
-                        <p className="text-stone-400 italic">No Space or Club Check-Ins on record.</p>
-                      ) : (
-                        <ul className="space-y-1">
-                          {p.recentCheckIns.map((ci, idx) => (
-                            <li
-                              key={`${ci.activityId || idx}-${ci.date}`}
-                              className="flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg bg-white border border-stone-200/70"
-                            >
-                              <div className="flex items-center gap-2 min-w-0">
-                                <span
-                                  className={`px-1.5 py-0.5 rounded text-[10px] font-bold uppercase shrink-0 ${
-                                    ci.type === 'club'
-                                      ? 'bg-purple-100 text-purple-700'
-                                      : 'bg-teal-100 text-teal-700'
-                                  }`}
-                                >
-                                  {ci.type}
-                                </span>
-                                <span className="text-stone-800 font-medium truncate">
-                                  {ci.subject}
-                                </span>
-                              </div>
-                              <span className="font-mono text-stone-500 shrink-0">
-                                {ci.dateFormatted}
-                              </span>
-                            </li>
-                          ))}
-                        </ul>
-                      )}
+                  <div className="px-4 pb-4 pt-3 border-t border-stone-100 bg-stone-50/70 rounded-b-2xl space-y-4 text-xs">
+                    {/* Staff Notes + Native Pinned Note Bar */}
+                    <div className="p-3 rounded-xl bg-white border border-stone-200/80 flex flex-col sm:flex-row sm:items-start justify-between gap-2.5">
+                      <div className="space-y-1.5 flex-1">
+                        <div className="flex items-center gap-1.5 font-bold text-stone-700 uppercase tracking-wider text-[10px]">
+                          <StickyNote className="w-3.5 h-3.5 text-amber-500" />
+                          <span>Staff Notes (Neon One)</span>
+                        </div>
+                        {p.staffNotes ? (
+                          <p className="text-stone-800 whitespace-pre-wrap">{p.staffNotes}</p>
+                        ) : (
+                          <p className="text-stone-400 italic">No staff notes yet.</p>
+                        )}
+                        {p.pinnedNote && (
+                          <div className="mt-1.5 p-2 rounded-lg bg-amber-50/70 border border-amber-200/70 text-amber-950 flex items-start gap-1.5">
+                            <Pin className="w-3 h-3 text-amber-600 shrink-0 mt-0.5" />
+                            <span>
+                              <strong>Neon Pinned Note:</strong> {p.pinnedNote}
+                            </span>
+                          </div>
+                        )}
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setNotesModalTarget(p);
+                          setNotesModalDraft(p.staffNotes || '');
+                        }}
+                        className="px-2.5 py-1.5 rounded-lg bg-stone-100 hover:bg-stone-200 text-stone-700 font-bold text-[11px] inline-flex items-center gap-1 self-start shrink-0 cursor-pointer"
+                      >
+                        <Pencil className="w-3 h-3" />
+                        <span>{p.staffNotes ? 'Edit Notes' : 'Add Note'}</span>
+                      </button>
                     </div>
 
-                    {/* Interests + Outreach History */}
-                    <div className="space-y-2.5">
-                      {p.interests && p.interests.length > 0 && (
-                        <div>
-                          <p className="font-bold text-stone-700 uppercase tracking-wider text-[10px] mb-1">
-                            Interests
-                          </p>
-                          <div className="flex flex-wrap gap-1.5">
-                            {p.interests.map((int) => (
-                              <span
-                                key={int}
-                                className="px-2 py-0.5 rounded-full bg-white border border-stone-200 text-stone-700 text-[11px] font-medium"
-                              >
-                                {int}
-                              </span>
-                            ))}
-                          </div>
-                        </div>
-                      )}
-
-                      <div>
-                        <p className="font-bold text-stone-700 uppercase tracking-wider text-[10px] mb-1">
-                          Recent Outreach History ({p.outreachAttemptsCount})
+                    <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+                      {/* Column 1: Recent Check-Ins */}
+                      <div className="space-y-1.5">
+                        <p className="font-bold text-stone-700 uppercase tracking-wider text-[10px]">
+                          Last {p.recentCheckIns.length} Check-Ins ({p.totalCheckIns} total)
                         </p>
-                        {p.recentOutreach.length === 0 ? (
-                          <p className="text-stone-400 italic">No retention outreach logged yet.</p>
+                        {p.recentCheckIns.length === 0 ? (
+                          <p className="text-stone-400 italic">No Space or Club Check-Ins on record.</p>
                         ) : (
                           <ul className="space-y-1">
-                            {p.recentOutreach.map((out, idx) => (
+                            {p.recentCheckIns.map((ci, idx) => (
                               <li
-                                key={`${out.activityId || idx}-${out.date}`}
-                                className="px-2.5 py-1.5 rounded-lg bg-white border border-stone-200/70 space-y-0.5"
+                                key={`${ci.activityId || idx}-${ci.date}`}
+                                className="flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg bg-white border border-stone-200/70"
+                              >
+                                <div className="flex items-center gap-1.5 min-w-0">
+                                  <span
+                                    className={`px-1.5 py-0.5 rounded text-[10px] font-bold uppercase shrink-0 ${
+                                      ci.type === 'club'
+                                        ? 'bg-purple-100 text-purple-700'
+                                        : 'bg-teal-100 text-teal-700'
+                                    }`}
+                                  >
+                                    {ci.type}
+                                  </span>
+                                  <span className="text-stone-800 font-medium truncate">
+                                    {ci.subject}
+                                  </span>
+                                </div>
+                                <span className="font-mono text-stone-500 shrink-0">
+                                  {ci.dateFormatted}
+                                </span>
+                              </li>
+                            ))}
+                          </ul>
+                        )}
+                      </div>
+
+                      {/* Column 2: Recent Staff Activities (Non-Check-In, Non-App) */}
+                      <div className="space-y-1.5">
+                        <p className="font-bold text-stone-700 uppercase tracking-wider text-[10px] flex items-center gap-1">
+                          <Activity className="w-3 h-3 text-amber-600" />
+                          <span>Recent Staff Activities ({p.totalActivitiesCount || 0})</span>
+                        </p>
+                        {!p.recentActivities || p.recentActivities.length === 0 ? (
+                          <p className="text-stone-400 italic">No other staff activities logged.</p>
+                        ) : (
+                          <ul className="space-y-1">
+                            {p.recentActivities.map((act, idx) => (
+                              <li
+                                key={`${act.activityId || idx}-${act.date}`}
+                                className="px-2.5 py-1.5 rounded-lg bg-white border border-amber-200/70 space-y-0.5"
                               >
                                 <div className="flex items-center justify-between gap-2">
                                   <span className="font-semibold text-stone-800 truncate">
-                                    {out.subject}
+                                    {act.subject}
                                   </span>
                                   <span className="font-mono text-stone-500 shrink-0">
-                                    {out.dateFormatted}
+                                    {act.dateFormatted}
                                   </span>
                                 </div>
-                                {out.note && (
-                                  <p className="text-[11px] text-stone-500 line-clamp-2">{out.note}</p>
+                                {(act.method || act.staffName) && (
+                                  <div className="text-[10px] text-amber-800 font-medium">
+                                    {[act.method, act.staffName].filter(Boolean).join(' · ')}
+                                  </div>
+                                )}
+                                {act.note && (
+                                  <p className="text-[11px] text-stone-500 line-clamp-2">{act.note}</p>
                                 )}
                               </li>
                             ))}
                           </ul>
                         )}
+                      </div>
+
+                      {/* Column 3: Interests + Retention Outreach History */}
+                      <div className="space-y-2.5">
+                        {p.interests && p.interests.length > 0 && (
+                          <div>
+                            <p className="font-bold text-stone-700 uppercase tracking-wider text-[10px] mb-1">
+                              Interests
+                            </p>
+                            <div className="flex flex-wrap gap-1">
+                              {p.interests.map((int) => (
+                                <span
+                                  key={int}
+                                  className="px-2 py-0.5 rounded-full bg-white border border-stone-200 text-stone-700 text-[11px] font-medium"
+                                >
+                                  {int}
+                                </span>
+                              ))}
+                            </div>
+                          </div>
+                        )}
+
+                        <div>
+                          <p className="font-bold text-stone-700 uppercase tracking-wider text-[10px] mb-1">
+                            Retention Outreach Logs ({p.outreachAttemptsCount})
+                          </p>
+                          {p.recentOutreach.length === 0 ? (
+                            <p className="text-stone-400 italic">No retention outreach logged yet.</p>
+                          ) : (
+                            <ul className="space-y-1">
+                              {p.recentOutreach.map((out, idx) => (
+                                <li
+                                  key={`${out.activityId || idx}-${out.date}`}
+                                  className="px-2.5 py-1.5 rounded-lg bg-white border border-stone-200/70 space-y-0.5"
+                                >
+                                  <div className="flex items-center justify-between gap-2">
+                                    <span className="font-semibold text-stone-800 truncate">
+                                      {out.subject}
+                                    </span>
+                                    <span className="font-mono text-stone-500 shrink-0">
+                                      {out.dateFormatted}
+                                    </span>
+                                  </div>
+                                  {out.note && (
+                                    <p className="text-[11px] text-stone-500 line-clamp-2">{out.note}</p>
+                                  )}
+                                </li>
+                              ))}
+                            </ul>
+                          )}
+                        </div>
                       </div>
                     </div>
                   </div>
@@ -1361,6 +1661,83 @@ export function StaffAttendanceReportsTab({ staffMember }: StaffAttendanceReport
               </div>
             );
           })}
+        </div>
+      )}
+
+      {/* Quick Staff Notes Modal */}
+      {notesModalTarget && (
+        <div className="fixed inset-0 z-50 bg-stone-950/50 backdrop-blur-xs flex items-center justify-center p-4">
+          <div className="w-full max-w-lg rounded-2xl bg-white border border-stone-200 shadow-2xl p-5 space-y-4">
+            <div className="flex items-center justify-between">
+              <div className="flex items-center gap-2">
+                <span className="w-8 h-8 rounded-xl bg-amber-100 text-amber-700 flex items-center justify-center">
+                  <StickyNote className="w-4 h-4" />
+                </span>
+                <div>
+                  <h3 className="font-fredoka font-bold text-base text-stone-900">
+                    Staff Notes
+                  </h3>
+                  <p className="text-xs text-stone-500">{notesModalTarget.name}</p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setNotesModalTarget(null)}
+                className="p-1 text-stone-400 hover:text-stone-700 cursor-pointer"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            {notesModalTarget.pinnedNote && (
+              <div className="p-3 rounded-xl bg-amber-50 border border-amber-200 text-xs text-amber-950 flex items-start gap-2">
+                <Pin className="w-3.5 h-3.5 text-amber-600 shrink-0 mt-0.5" />
+                <div>
+                  <p className="font-bold">Neon One Pinned Note (Read-Only):</p>
+                  <p className="mt-0.5 whitespace-pre-wrap">{notesModalTarget.pinnedNote}</p>
+                </div>
+              </div>
+            )}
+
+            <div className="space-y-1.5">
+              <label className="text-xs font-bold text-stone-700 block">
+                Persistent Staff Notes (Neon One Custom Field &quot;Staff Notes&quot;)
+              </label>
+              <textarea
+                rows={5}
+                value={notesModalDraft}
+                onChange={(e) => setNotesModalDraft(e.target.value)}
+                placeholder="Add helpful context for the team (projects they're excited about, preferred times, communication preferences)..."
+                className="w-full p-3 rounded-xl border border-stone-300 text-sm text-stone-800 focus:outline-none focus:ring-2 focus:ring-amber-500/30"
+              />
+            </div>
+
+            <div className="flex items-center justify-end gap-2 pt-1">
+              <button
+                type="button"
+                onClick={() => setNotesModalTarget(null)}
+                className="px-3.5 py-2 rounded-xl bg-stone-100 hover:bg-stone-200 text-stone-700 text-xs font-bold cursor-pointer"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                disabled={Boolean(savingAccountIds[notesModalTarget.accountId])}
+                onClick={async () => {
+                  const ok = await handleQuickUpdate(
+                    notesModalTarget,
+                    { staffNotes: notesModalDraft.trim() },
+                    `Saved Staff Notes for ${notesModalTarget.name} in Neon One.`
+                  );
+                  if (ok) setNotesModalTarget(null);
+                }}
+                className="px-4 py-2 rounded-xl bg-amber-600 hover:bg-amber-700 text-white text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
+              >
+                <Save className="w-3.5 h-3.5" />
+                <span>Save to Neon One</span>
+              </button>
+            </div>
+          </div>
         </div>
       )}
 
@@ -1435,6 +1812,173 @@ export function StaffAttendanceReportsTab({ staffMember }: StaffAttendanceReport
         </div>
       )}
 
+      {/* Personal Mail-Merge Templates Manager Modal */}
+      {isTemplateManagerOpen && (
+        <div className="fixed inset-0 z-50 bg-stone-950/60 backdrop-blur-xs flex items-center justify-center p-4">
+          <div className="w-full max-w-2xl max-h-[90vh] rounded-2xl bg-white border border-stone-200 shadow-2xl flex flex-col overflow-hidden">
+            {/* Header */}
+            <div className="p-5 bg-stone-900 text-white flex items-start justify-between gap-3 shrink-0">
+              <div>
+                <div className="flex items-center gap-2">
+                  <SlidersHorizontal className="w-4 h-4 text-indigo-300" />
+                  <h3 className="font-fredoka font-bold text-lg">
+                    {staffFirstName}&apos;s Personal Message Templates
+                  </h3>
+                </div>
+                <p className="text-xs text-stone-300 mt-1">
+                  Your templates are private to your staff account (other staff keep their own) and sync across your devices.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setIsTemplateManagerOpen(false)}
+                className="p-1.5 rounded-lg bg-white/10 hover:bg-white/20 text-white cursor-pointer"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            {/* Merge Tags Legend */}
+            <div className="px-5 py-3 bg-indigo-50/70 border-b border-indigo-100 text-xs">
+              <p className="font-bold text-indigo-950 mb-1.5">Available Mail-Merge Tags:</p>
+              <div className="flex flex-wrap gap-1.5">
+                {MERGE_TAGS.map((m) => (
+                  <span
+                    key={m.tag}
+                    title={m.desc}
+                    className="px-2 py-0.5 rounded-md bg-white border border-indigo-200 text-indigo-800 font-mono text-[11px]"
+                  >
+                    <strong>{m.tag}</strong>{' '}
+                    <span className="font-sans text-stone-500">({m.desc})</span>
+                  </span>
+                ))}
+              </div>
+            </div>
+
+            {/* Editable Template List */}
+            <div className="flex-1 overflow-y-auto p-5 space-y-4">
+              {templateEditorDrafts.map((tpl, idx) => (
+                <div
+                  key={tpl.id}
+                  className="p-4 rounded-2xl bg-stone-50 border border-stone-200 space-y-2.5"
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <input
+                      type="text"
+                      value={tpl.label}
+                      onChange={(e) => {
+                        const val = e.target.value;
+                        setTemplateEditorDrafts((prev) =>
+                          prev.map((item, i) => (i === idx ? { ...item, label: val } : item))
+                        );
+                      }}
+                      placeholder="Template Name (e.g. Friendly Check-In)"
+                      className="flex-1 px-3 py-1.5 rounded-lg border border-stone-300 bg-white text-xs sm:text-sm font-bold text-stone-900 focus:outline-none focus:ring-2 focus:ring-indigo-500/30"
+                    />
+                    {templateEditorDrafts.length > 1 && (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setTemplateEditorDrafts((prev) => prev.filter((_, i) => i !== idx))
+                        }
+                        title="Delete template"
+                        className="p-1.5 rounded-lg text-stone-400 hover:text-rose-600 hover:bg-rose-50 cursor-pointer"
+                      >
+                        <Trash2 className="w-4 h-4" />
+                      </button>
+                    )}
+                  </div>
+
+                  <textarea
+                    rows={3}
+                    value={tpl.body}
+                    onChange={(e) => {
+                      const val = e.target.value;
+                      setTemplateEditorDrafts((prev) =>
+                        prev.map((item, i) => (i === idx ? { ...item, body: val } : item))
+                      );
+                    }}
+                    placeholder="Write your mail-merge message using {FirstName}, {StaffName}, {LastCheckIn}, {LastDate}..."
+                    className="w-full p-2.5 rounded-xl border border-stone-300 bg-white text-xs sm:text-sm text-stone-800 focus:outline-none focus:ring-2 focus:ring-indigo-500/30"
+                  />
+
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <span className="text-[10px] font-bold uppercase text-stone-400 mr-1">Insert:</span>
+                    {MERGE_TAGS.map((m) => (
+                      <button
+                        key={m.tag}
+                        type="button"
+                        onClick={() =>
+                          setTemplateEditorDrafts((prev) =>
+                            prev.map((item, i) =>
+                              i === idx ? { ...item, body: `${item.body}${item.body.endsWith(' ') || !item.body ? '' : ' '}${m.tag}` } : item
+                            )
+                          )
+                        }
+                        className="px-2 py-0.5 rounded bg-white hover:bg-indigo-50 border border-stone-200 hover:border-indigo-300 text-[11px] font-mono text-indigo-700 cursor-pointer"
+                      >
+                        +{m.tag}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              ))}
+
+              <button
+                type="button"
+                onClick={() =>
+                  setTemplateEditorDrafts((prev) => [
+                    ...prev,
+                    {
+                      id: `custom_${Date.now()}`,
+                      label: 'New Custom Template',
+                      body: 'Hey {FirstName}! {StaffName} here from Social Medium Makerspace — ',
+                      buckets: ['hot', 'lmbnt', 'lqbnt', 'atbnty', 'snoozed_nope'],
+                    },
+                  ])
+                }
+                className="w-full py-2.5 rounded-xl border-2 border-dashed border-stone-300 hover:border-indigo-400 hover:bg-indigo-50/40 text-stone-600 hover:text-indigo-700 text-xs font-bold flex items-center justify-center gap-1.5 cursor-pointer transition-colors"
+              >
+                <Plus className="w-4 h-4" />
+                <span>Add New Template</span>
+              </button>
+            </div>
+
+            {/* Footer */}
+            <div className="p-4 border-t border-stone-200 bg-stone-50 flex flex-wrap items-center justify-between gap-2 shrink-0">
+              <button
+                type="button"
+                disabled={isSavingTemplates}
+                onClick={handleResetTemplatesToDefault}
+                className="px-3 py-2 rounded-xl bg-white hover:bg-stone-100 border border-stone-300 text-stone-700 text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
+              >
+                <RotateCcw className="w-3.5 h-3.5" />
+                <span>Reset to Defaults</span>
+              </button>
+
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => setIsTemplateManagerOpen(false)}
+                  className="px-3.5 py-2 rounded-xl bg-stone-200 hover:bg-stone-300 text-stone-700 text-xs font-bold cursor-pointer"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="button"
+                  disabled={isSavingTemplates}
+                  onClick={handleSaveTemplateManager}
+                  className="px-4 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
+                >
+                  <Save className="w-3.5 h-3.5" />
+                  <span>{isSavingTemplates ? 'Saving...' : 'Save My Templates'}</span>
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+
       {/* Google Voice Outreach Slide-Over Drawer */}
       {drawerParticipant && (
         <div className="fixed inset-0 z-50 bg-stone-950/50 backdrop-blur-xs flex justify-end">
@@ -1477,7 +2021,7 @@ export function StaffAttendanceReportsTab({ staffMember }: StaffAttendanceReport
 
             {/* Drawer Scrollable Body */}
             <div className="flex-1 overflow-y-auto p-5 space-y-5">
-              {/* Quick Profile Metadata Bar (Verified, Funnel Stage, Photo Album) */}
+              {/* Quick Profile Metadata Bar */}
               <div className="p-3.5 rounded-2xl bg-stone-50 border border-stone-200 flex flex-wrap items-center justify-between gap-2.5">
                 <div className="flex flex-wrap items-center gap-2">
                   <button
@@ -1506,10 +2050,18 @@ export function StaffAttendanceReportsTab({ staffMember }: StaffAttendanceReport
                     value={drawerParticipant.funnelStage}
                     onChange={(e) => {
                       const nextStage = e.target.value as FunnelStage;
+                      const isNope = nextStage === 'Nope';
                       handleQuickUpdate(
                         drawerParticipant,
-                        { funnelStage: nextStage },
-                        nextStage
+                        {
+                          funnelStage: nextStage,
+                          logOutreach: isNope,
+                          outcomeLabel: isNope ? 'Marked Nope' : undefined,
+                          outreachChannel: isNope ? 'other' : undefined,
+                        },
+                        isNope
+                          ? `🚫 Marked ${drawerParticipant.name} as Nope & logged activity.`
+                          : nextStage
                           ? `${drawerParticipant.name} moved to "${nextStage}".`
                           : `Cleared Funnel Stage for ${drawerParticipant.name}.`
                       );
@@ -1552,6 +2104,74 @@ export function StaffAttendanceReportsTab({ staffMember }: StaffAttendanceReport
                 )}
               </div>
 
+              {/* Staff Notes Card inside Drawer */}
+              <div className="p-3.5 rounded-2xl bg-amber-50/50 border border-amber-200/80 space-y-2">
+                <div className="flex items-center justify-between gap-2">
+                  <label className="text-xs font-extrabold uppercase tracking-wider text-amber-900 flex items-center gap-1.5">
+                    <StickyNote className="w-3.5 h-3.5 text-amber-600" />
+                    <span>Staff Notes (Neon One)</span>
+                  </label>
+                  <button
+                    type="button"
+                    disabled={
+                      isSavingDrawerNotes ||
+                      drawerStaffNotesDraft.trim() === (drawerParticipant.staffNotes || '').trim()
+                    }
+                    onClick={handleSaveDrawerStaffNotes}
+                    className="px-2.5 py-1 rounded-lg bg-amber-600 hover:bg-amber-700 text-white text-[11px] font-bold inline-flex items-center gap-1 cursor-pointer disabled:opacity-40"
+                  >
+                    <Save className="w-3 h-3" />
+                    <span>{isSavingDrawerNotes ? 'Saving...' : 'Save Notes'}</span>
+                  </button>
+                </div>
+
+                {drawerParticipant.pinnedNote && (
+                  <div className="p-2 rounded-lg bg-white/90 border border-amber-200 text-[11px] text-amber-950 flex items-start gap-1.5">
+                    <Pin className="w-3 h-3 text-amber-600 shrink-0 mt-0.5" />
+                    <span>
+                      <strong>Pinned Note:</strong> {drawerParticipant.pinnedNote}
+                    </span>
+                  </div>
+                )}
+
+                <textarea
+                  rows={2}
+                  value={drawerStaffNotesDraft}
+                  onChange={(e) => setDrawerStaffNotesDraft(e.target.value)}
+                  placeholder="Persistent notes about this member (saved to Neon One 'Staff Notes')..."
+                  className="w-full p-2.5 rounded-xl border border-amber-200 bg-white text-xs sm:text-sm text-stone-800 focus:outline-none focus:ring-2 focus:ring-amber-500/30"
+                />
+              </div>
+
+              {/* Recent Non-Check-In Staff Activities Callout (if any exist) */}
+              {drawerParticipant.recentActivities && drawerParticipant.recentActivities.length > 0 && (
+                <div className="p-3.5 rounded-2xl bg-indigo-50/50 border border-indigo-200/80 space-y-2">
+                  <p className="text-xs font-extrabold uppercase tracking-wider text-indigo-950 flex items-center gap-1.5">
+                    <Activity className="w-3.5 h-3.5 text-indigo-600" />
+                    <span>Recent Staff Activities ({drawerParticipant.totalActivitiesCount})</span>
+                  </p>
+                  <div className="space-y-1.5">
+                    {drawerParticipant.recentActivities.slice(0, 3).map((act, idx) => (
+                      <div
+                        key={`${act.activityId || idx}-${act.date}`}
+                        className="p-2.5 rounded-xl bg-white border border-indigo-100 text-xs space-y-0.5"
+                      >
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="font-bold text-stone-800">{act.subject}</span>
+                          <span className="font-mono text-stone-500 shrink-0">{act.dateFormatted}</span>
+                        </div>
+                        {(act.method || act.staffName) && (
+                          <p className="text-[10px] font-semibold text-indigo-700">
+                            {[act.method, act.staffName].filter(Boolean).join(' · ')}
+                          </p>
+                        )}
+                        {act.note && <p className="text-[11px] text-stone-600 line-clamp-2">{act.note}</p>}
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
+
               {/* Section 1: Personalized Text Message + Google Voice Launchers */}
               <div className="space-y-3">
                 <div className="flex items-center justify-between gap-2">
@@ -1559,34 +2179,44 @@ export function StaffAttendanceReportsTab({ staffMember }: StaffAttendanceReport
                     <MessageSquare className="w-4 h-4 text-indigo-600" />
                     <span>1. Message &amp; Google Voice Outreach</span>
                   </label>
-                  <button
-                    type="button"
-                    onClick={() => handleCopyText(messageDraft, 'message')}
-                    className="text-xs font-bold text-indigo-600 hover:text-indigo-800 inline-flex items-center gap-1 cursor-pointer"
-                  >
-                    {copiedState === 'message' ? (
-                      <>
-                        <Check className="w-3.5 h-3.5 text-emerald-600" />
-                        <span className="text-emerald-700">Copied!</span>
-                      </>
-                    ) : (
-                      <>
-                        <Copy className="w-3.5 h-3.5" />
-                        <span>Copy Message</span>
-                      </>
-                    )}
-                  </button>
+                  <div className="flex items-center gap-3">
+                    <button
+                      type="button"
+                      onClick={openTemplateManager}
+                      className="text-xs font-semibold text-stone-500 hover:text-indigo-700 inline-flex items-center gap-1 cursor-pointer"
+                    >
+                      <SlidersHorizontal className="w-3.5 h-3.5" />
+                      <span>Edit My Templates</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => handleCopyText(messageDraft, 'message')}
+                      className="text-xs font-bold text-indigo-600 hover:text-indigo-800 inline-flex items-center gap-1 cursor-pointer"
+                    >
+                      {copiedState === 'message' ? (
+                        <>
+                          <Check className="w-3.5 h-3.5 text-emerald-600" />
+                          <span className="text-emerald-700">Copied!</span>
+                        </>
+                      ) : (
+                        <>
+                          <Copy className="w-3.5 h-3.5" />
+                          <span>Copy</span>
+                        </>
+                      )}
+                    </button>
+                  </div>
                 </div>
 
-                {/* Template Pills */}
+                {/* Personal Template Pills */}
                 <div className="flex flex-wrap gap-1.5">
-                  {MESSAGE_TEMPLATES.map((tpl) => (
+                  {templates.map((tpl) => (
                     <button
                       key={tpl.id}
                       type="button"
                       onClick={() => {
                         setSelectedTemplateId(tpl.id);
-                        setMessageDraft(fillTemplate(tpl.body, drawerParticipant));
+                        setMessageDraft(fillTemplate(tpl.body, drawerParticipant, staffFirstName));
                       }}
                       className={`px-2.5 py-1 rounded-lg text-[11px] font-semibold border transition-colors cursor-pointer ${
                         selectedTemplateId === tpl.id
@@ -1634,7 +2264,6 @@ export function StaffAttendanceReportsTab({ staffMember }: StaffAttendanceReport
                       </a>
                     </div>
 
-                    {/* Handy Secondary Shortcuts (Copy Phone, New GV Message, Native Mobile sms:/tel:) */}
                     <div className="flex flex-wrap items-center gap-2 pt-0.5">
                       <button
                         type="button"
@@ -1700,7 +2329,6 @@ export function StaffAttendanceReportsTab({ staffMember }: StaffAttendanceReport
                   <span>2. Log Outreach &amp; Set Lead Outcome</span>
                 </label>
 
-                {/* Channel Selector */}
                 <div className="flex flex-wrap items-center gap-1.5">
                   <span className="text-xs text-stone-500 font-semibold mr-1">Channel:</span>
                   {(
@@ -1726,16 +2354,14 @@ export function StaffAttendanceReportsTab({ staffMember }: StaffAttendanceReport
                   ))}
                 </div>
 
-                {/* Staff Notes */}
                 <textarea
                   rows={2}
                   value={outreachNote}
                   onChange={(e) => setOutreachNote(e.target.value)}
-                  placeholder="Optional note (e.g. 'Excited for Thursday Electronics Club', 'Busy until next month', 'Left voicemail')..."
+                  placeholder="Optional activity note for this attempt (logged to Neon One Activity)..."
                   className="w-full p-2.5 rounded-xl border border-stone-300 text-xs sm:text-sm text-stone-800 focus:outline-none focus:ring-2 focus:ring-indigo-500/30"
                 />
 
-                {/* Cold Cooldown Duration Selector */}
                 <div className="flex flex-wrap items-center justify-between gap-2 p-2.5 rounded-xl bg-sky-50/70 border border-sky-200/80">
                   <span className="text-xs font-semibold text-sky-900">
                     ❄️ Cold Cooldown Length:
@@ -1758,7 +2384,6 @@ export function StaffAttendanceReportsTab({ staffMember }: StaffAttendanceReport
                   </div>
                 </div>
 
-                {/* 1-Click Outcome Buttons */}
                 <div className="grid grid-cols-2 gap-2.5 pt-1">
                   <button
                     type="button"
@@ -1801,7 +2426,6 @@ export function StaffAttendanceReportsTab({ staffMember }: StaffAttendanceReport
                   </button>
                 </div>
 
-                {/* Graduate / Clear Hot Lead button when viewing an existing Hot Lead */}
                 {drawerParticipant.leadStatus === 'Hot' && (
                   <button
                     type="button"
@@ -1813,13 +2437,17 @@ export function StaffAttendanceReportsTab({ staffMember }: StaffAttendanceReport
                     <span>
                       {drawerParticipant.returnedSinceOutreach
                         ? '🎉 Graduate Returned Hot Lead (Clear Hot Status)'
-                        : 'Clear Hot Lead Status & Log Note'}
+                        : 'Clear Hot Lead Status & Log Activity'}
                     </span>
                   </button>
                 )}
+
+                <p className="text-[11px] text-stone-500 text-center">
+                  Every button above updates Neon One custom fields and logs a completed <strong>Retention Outreach</strong> Activity.
+                </p>
               </div>
 
-              {/* Section 3: Compact Context (Interests + Recent Outreach) */}
+              {/* Section 3: Compact Context (Interests + Past Outreach) */}
               {(drawerParticipant.interests.length > 0 || drawerParticipant.recentOutreach.length > 0) && (
                 <div className="pt-4 border-t border-stone-200 space-y-3 text-xs">
                   {drawerParticipant.interests.length > 0 && (
@@ -1843,7 +2471,7 @@ export function StaffAttendanceReportsTab({ staffMember }: StaffAttendanceReport
                   {drawerParticipant.recentOutreach.length > 0 && (
                     <div>
                       <p className="font-bold text-stone-500 uppercase tracking-wider text-[10px] mb-1.5">
-                        Past Outreach Logs ({drawerParticipant.outreachAttemptsCount})
+                        Past Retention Outreach Logs ({drawerParticipant.outreachAttemptsCount})
                       </p>
                       <div className="space-y-1.5">
                         {drawerParticipant.recentOutreach.map((log, i) => (

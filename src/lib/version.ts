@@ -1,4 +1,4 @@
-export const APP_VERSION = '4.8.0';
+export const APP_VERSION = '4.9.0';
 
 export interface ChangelogRelease {
   version: string;
@@ -8,6 +8,18 @@ export interface ChangelogRelease {
 }
 
 export const CHANGELOG: ChangelogRelease[] = [
+  {
+    version: '4.9.0',
+    date: '2026-12-05',
+    title: 'Attendance Reports: Staff Notes, Recent Staff Activities & Personal Mail-Merge Templates',
+    changes: [
+      'Recent Staff Activities Context: Every participant row and Reach Out drawer now displays recent non-check-in, non-app Neon One activities (excluding Check-Ins, Store Self-Checkout, Volunteer Service, and Tool Certification logs) so staff can see recent team touchpoints before reaching out.',
+      'Editable Staff Notes & Pinned Note Display: Auto-discovers Neon One Custom Field "Staff Notes" (Field 131) with 1-click inline/drawer editing and displays any native Neon One Pinned Note alongside it.',
+      'Per-Staff Personal Mail-Merge Templates: Added a "My Templates" editor so every staff member can customize, add, delete, or reset their own private message templates (synced across devices via cloud storage) starting from shared defaults.',
+      'Dynamic {StaffName} & {Interests} Merge Tags: Templates now support {FirstName}, {StaffName} (automatically using the signed-in staff member\'s Preferred Name), {LastCheckIn}, {LastDate}, and {Interests}.',
+      'Complete Activity Audit Trail: All outreach actions and lead outcome changes — including drawer outcomes (Hot, Cold, Nope, Log Attempt, Clear Hot) and inline Un-snooze / Restore / Nope actions — automatically log a completed Retention Outreach Activity in Neon One.',
+    ],
+  },
   {
     version: '4.8.0',
     date: '2026-12-05',

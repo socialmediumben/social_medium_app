@@ -39,6 +39,7 @@ export interface MemberProfile {
   leadStatus?: LeadStatus;
   outreachCooldownUntil?: string;
   photoAlbumUrl?: string;
+  staffNotes?: string;
 }
 
 export interface VolunteerSession {
@@ -510,6 +511,24 @@ export interface RetentionOutreachRecord {
   staffName?: string;
 }
 
+export interface RetentionGeneralActivityRecord {
+  activityId?: string;
+  date: string;             // YYYY-MM-DD
+  dateFormatted: string;    // MM-DD-YY
+  subject: string;
+  note: string;
+  method: string;
+  status?: string;
+  staffName?: string;
+}
+
+export interface RetentionMessageTemplate {
+  id: string;
+  label: string;
+  body: string;
+  buckets?: string[];
+}
+
 export interface RetentionParticipant {
   accountId: string;
   firstName: string;
@@ -526,6 +545,8 @@ export interface RetentionParticipant {
   outreachCooldownUntil: string | null;
   outreachCooldownFormatted: string;
   photoAlbumUrl: string;
+  staffNotes: string;
+  pinnedNote: string;
   interests: string[];
   totalCheckIns: number;
   lastCheckInDate: string | null;
@@ -534,6 +555,11 @@ export interface RetentionParticipant {
   lastCheckInType: 'space' | 'club' | null;
   recentCheckIns: RetentionCheckInRecord[];
   daysSinceLastCheckIn: number | null;
+  totalActivitiesCount: number;
+  lastActivityDate: string | null;
+  lastActivityDateFormatted: string;
+  lastActivitySubject: string;
+  recentActivities: RetentionGeneralActivityRecord[];
   outreachAttemptsCount: number;
   lastOutreachDate: string | null;
   lastOutreachDateFormatted: string;
@@ -589,9 +615,11 @@ export interface RetentionUpdateInput {
   cooldownDays?: number;
   clearCooldown?: boolean;
   photoAlbumUrl?: string;
+  staffNotes?: string;
   logOutreach?: boolean;
   outreachChannel?: 'text' | 'call' | 'email' | 'in_person' | 'other';
   outreachNote?: string;
+  outcomeLabel?: string;
   staffName?: string;
   staffSystemUserId?: string;
   reportSource?: RetentionReportBucket | string;

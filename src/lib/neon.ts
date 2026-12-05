@@ -23,6 +23,7 @@ import {
   RetentionReportsResponse,
   RetentionUpdateInput,
   RetentionUpdateResponse,
+  RetentionMessageTemplate,
 } from './types';
 import { calculateLevelFromXp } from './gamification';
 import { isSandboxAccount, INITIAL_SANDBOX_MEMBER } from './sandbox';
@@ -223,6 +224,7 @@ export async function fetchMemberProfileByAccountId(
     let parsedLeadStatus: LeadStatus | undefined = undefined;
     let parsedOutreachCooldownUntil: string | undefined = undefined;
     let parsedPhotoAlbumUrl: string | undefined = undefined;
+    let parsedStaffNotes: string | undefined = undefined;
 
     const customFields: any[] = ind.accountCustomFields || [];
     for (const field of customFields) {
@@ -477,6 +479,12 @@ export async function fetchMemberProfileByAccountId(
           parsedPhotoAlbumUrl = rawVal;
         }
       }
+
+      if (fieldId === '131' || fieldName === 'staff notes') {
+        if (rawVal) {
+          parsedStaffNotes = rawVal;
+        }
+      }
     }
 
     // Determine if constituent is a Neon One System User (Staff access)
@@ -620,6 +628,7 @@ export async function fetchMemberProfileByAccountId(
       leadStatus: parsedLeadStatus,
       outreachCooldownUntil: parsedOutreachCooldownUntil,
       photoAlbumUrl: parsedPhotoAlbumUrl,
+      staffNotes: parsedStaffNotes,
     };
 
     // Auto-sync Giving Tuesday donations for 1:1 Buddy Bucks in the background
@@ -4302,4 +4311,117 @@ export async function updateRetentionParticipant(
       error: err?.message || 'Network error saving retention update.',
     };
   }
+}
+
+/**
+ * Fetches personal mail-merge message templates for a specific staff member.
+ * Returns null if the staff member has not customized their templates yet (use defaults).
+ */
+export async function fetchStaffRetentionTemplates(
+  staffId: string
+): Promise<RetentionMessageTemplate[] | null> {
+  if (!staffId) return null;
+  const storageKey = `sm_retention_templates_${staffId}`;
+
+  let localFallback: RetentionMessageTemplate[] | null = null;
+  if (typeof window !== 'undefined') {
+    try {
+      const raw = localStorage.getItem(storageKey);
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        if (Array.isArray(parsed) && parsed.length > 0) {
+          localFallback = parsed;
+        }
+      }
+    } catch (_) {}
+  }
+
+  try {
+    const res = await fetch(
+      `${NEON_PROXY_URL}/api/retention-templates/${encodeURIComponent(staffId)}`,
+      { cache: 'no-store' }
+    );
+    if (res.ok) {
+      const data = await res.json().catch(() => null);
+      if (data?.success && Array.isArray(data.templates) && data.templates.length > 0) {
+        if (typeof window !== 'undefined') {
+          try {
+            localStorage.setItem(storageKey, JSON.stringify(data.templates));
+          } catch (_) {}
+        }
+        return data.templates;
+      }
+      if (data?.success && data.templates === null) {
+        return localFallback;
+      }
+    }
+  } catch (_) {}
+
+  return localFallback;
+}
+
+/**
+ * Saves personal mail-merge message templates for a specific staff member (cloud + local cache).
+ */
+export async function saveStaffRetentionTemplates(
+  staffId: string,
+  templates: RetentionMessageTemplate[],
+  staffName?: string
+): Promise<{ success: boolean; templates: RetentionMessageTemplate[]; error?: string }> {
+  const storageKey = `sm_retention_templates_${staffId}`;
+  if (typeof window !== 'undefined' && staffId) {
+    try {
+      localStorage.setItem(storageKey, JSON.stringify(templates));
+    } catch (_) {}
+  }
+
+  if (!staffId) {
+    return { success: true, templates };
+  }
+
+  try {
+    const res = await fetch(
+      `${NEON_PROXY_URL}/api/retention-templates/${encodeURIComponent(staffId)}`,
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ templates, staffName }),
+      }
+    );
+    const data = await res.json().catch(() => null);
+    if (!res.ok || !data?.success) {
+      return {
+        success: false,
+        templates,
+        error: data?.error || 'Saved locally, but failed to sync templates to cloud.',
+      };
+    }
+    return {
+      success: true,
+      templates: Array.isArray(data.templates) ? data.templates : templates,
+    };
+  } catch (err: any) {
+    return {
+      success: false,
+      templates,
+      error: err?.message || 'Saved locally, but cloud sync is unavailable.',
+    };
+  }
+}
+
+/**
+ * Resets a staff member's personal templates back to default starter templates.
+ */
+export async function resetStaffRetentionTemplates(staffId: string): Promise<void> {
+  if (!staffId) return;
+  if (typeof window !== 'undefined') {
+    try {
+      localStorage.removeItem(`sm_retention_templates_${staffId}`);
+    } catch (_) {}
+  }
+  try {
+    await fetch(`${NEON_PROXY_URL}/api/retention-templates/${encodeURIComponent(staffId)}`, {
+      method: 'DELETE',
+    });
+  } catch (_) {}
 }
