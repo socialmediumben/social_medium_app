@@ -1,4 +1,4 @@
-export const APP_VERSION = '4.10.0';
+export const APP_VERSION = '4.11.0';
 
 export interface ChangelogRelease {
   version: string;
@@ -8,6 +8,16 @@ export interface ChangelogRelease {
 }
 
 export const CHANGELOG: ChangelogRelease[] = [
+  {
+    version: '4.11.0',
+    date: '2026-12-05',
+    title: 'Minor Safety Filtering & Outreach Guardrails in Retention Reports & Contacts',
+    changes: [
+      'Neon One "Minor" Field Integration (Field 85): Auto-discovers and displays each account\'s Minor status (Yes / No / Unknown / Untagged) across both Retention Reports and Contacts, with an inline dropdown to verify and update status directly in Neon One.',
+      'Safe-by-Default Minor Filter: Retention Reports now default to "Hide Minors" so staff do not accidentally text or call minors directly. Includes quick filter options for Hide Minors, Adults Only (Minor = No), All Ages, Minors Only, and Minor Unknown/Blank.',
+      'Reach Out Drawer Safety Lock: Opening the Reach Out drawer on a Minor account displays a prominent warning banner and locks Google Voice Text/Call buttons unless staff explicitly confirm they are contacting a parent or guardian.',
+    ],
+  },
   {
     version: '4.10.0',
     date: '2026-12-05',

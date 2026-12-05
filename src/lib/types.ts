@@ -40,6 +40,7 @@ export interface MemberProfile {
   outreachCooldownUntil?: string;
   photoAlbumUrl?: string;
   staffNotes?: string;
+  minor?: MinorStatus;
 }
 
 export interface VolunteerSession {
@@ -474,6 +475,8 @@ export interface KioskDisplaySettings {
 
 export type VerifiedStatus = 'Known' | 'Unknown';
 
+export type MinorStatus = '' | 'Yes' | 'No' | 'Unknown';
+
 export type FunnelStage =
   | ''
   | 'Nope'
@@ -547,6 +550,8 @@ export interface RetentionParticipant {
   photoAlbumUrl: string;
   staffNotes: string;
   pinnedNote: string;
+  minor: MinorStatus;
+  isMinor: boolean;
   interests: string[];
   totalCheckIns: number;
   lastCheckInDate: string | null;
@@ -618,6 +623,7 @@ export interface RetentionUpdateInput {
   clearCooldown?: boolean;
   photoAlbumUrl?: string;
   staffNotes?: string;
+  minor?: MinorStatus;
   logOutreach?: boolean;
   outreachChannel?: 'text' | 'call' | 'email' | 'in_person' | 'other';
   outreachNote?: string;

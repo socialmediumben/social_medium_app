@@ -41,10 +41,12 @@ import {
   ChevronLeft,
   ChevronRight,
   Contact,
+  ShieldAlert,
 } from 'lucide-react';
 import {
   MemberProfile,
   VerifiedStatus,
+  MinorStatus,
   FunnelStage,
   RetentionParticipant,
   RetentionReportsSummary,
@@ -65,10 +67,31 @@ type VerifiedFilter = 'Known' | 'Unknown' | 'All';
 type FunnelFilter = 'All' | 'Untagged' | 'Special Interests' | 'Participant' | 'Active' | 'Leader' | 'Nope';
 type SnoozedSubFilter = 'all' | 'snoozed' | 'nope';
 type ContactsStatusFilter = 'all' | 'hot' | 'active_checked_in' | 'lmbnt' | 'lqbnt' | 'atbnty' | 'snoozed' | 'nope' | 'never_checked_in';
+type MinorFilter = 'exclude_minors' | 'adults_only' | 'all' | 'minors_only' | 'minor_unknown';
 type ContactsSortKey = 'name' | 'recent_checkin' | 'most_checkins' | 'recent_activity';
 type OutreachChannel = 'text' | 'call' | 'email' | 'in_person';
 
 const CONTACTS_PAGE_SIZE = 50;
+
+const MINOR_OPTIONS: Array<{ value: MinorStatus; label: string }> = [
+  { value: '', label: 'Minor: Untagged' },
+  { value: 'No', label: 'Minor: No (Adult)' },
+  { value: 'Yes', label: 'Minor: Yes' },
+  { value: 'Unknown', label: 'Minor: Unknown' },
+];
+
+function minorBadgeClasses(minor: MinorStatus): string {
+  switch (minor) {
+    case 'Yes':
+      return 'bg-rose-100 text-rose-800 border-rose-300';
+    case 'No':
+      return 'bg-emerald-50 text-emerald-700 border-emerald-200';
+    case 'Unknown':
+      return 'bg-amber-50 text-amber-800 border-amber-200';
+    default:
+      return 'bg-stone-100 text-stone-500 border-stone-200';
+  }
+}
 
 const DEFAULT_MESSAGE_TEMPLATES: RetentionMessageTemplate[] = [
   {
@@ -227,12 +250,16 @@ export function StaffAttendanceReportsTab({
   const [verifiedFilter, setVerifiedFilter] = useState<VerifiedFilter>(
     isContactsMode ? 'All' : 'Known'
   );
+  const [minorFilter, setMinorFilter] = useState<MinorFilter>(
+    isContactsMode ? 'all' : 'exclude_minors'
+  );
   const [funnelFilter, setFunnelFilter] = useState<FunnelFilter>('All');
   const [snoozedSubFilter, setSnoozedSubFilter] = useState<SnoozedSubFilter>('all');
   const [contactsStatusFilter, setContactsStatusFilter] = useState<ContactsStatusFilter>('all');
   const [contactsSort, setContactsSort] = useState<ContactsSortKey>('name');
   const [currentPage, setCurrentPage] = useState<number>(1);
   const [searchQuery, setSearchQuery] = useState<string>('');
+  const [minorOutreachConfirmed, setMinorOutreachConfirmed] = useState<boolean>(false);
 
   // Row Interaction State
   const [expandedRows, setExpandedRows] = useState<Record<string, boolean>>({});
@@ -400,7 +427,7 @@ export function StaffAttendanceReportsTab({
   // Reset pagination whenever filters/search/sort change
   useEffect(() => {
     setCurrentPage(1);
-  }, [verifiedFilter, funnelFilter, contactsStatusFilter, contactsSort, searchQuery, activeQueue]);
+  }, [verifiedFilter, minorFilter, funnelFilter, contactsStatusFilter, contactsSort, searchQuery, activeQueue]);
 
   // Helper to apply an updated participant from server response into local state
   const applyServerUpdate = useCallback(
@@ -469,6 +496,7 @@ export function StaffAttendanceReportsTab({
     setOutreachNote('');
     setCustomCooldownDays(participant.recommendedCooldownDays || 30);
     setCopiedState(null);
+    setMinorOutreachConfirmed(false);
   };
 
   const drawerParticipant = useMemo(
@@ -655,7 +683,22 @@ export function StaffAttendanceReportsTab({
     }
   };
 
-  // Queue-level counts
+  // Apply Minor safety filter across all queues/directory
+  const ageFilteredParticipants = useMemo(() => {
+    return participants.filter((p) => {
+      if (minorFilter === 'exclude_minors') return !p.isMinor;
+      if (minorFilter === 'adults_only') return p.minor === 'No';
+      if (minorFilter === 'minors_only') return p.isMinor;
+      if (minorFilter === 'minor_unknown') return p.minor === '' || p.minor === 'Unknown';
+      return true;
+    });
+  }, [participants, minorFilter]);
+
+  const hiddenMinorsCount = useMemo(() => {
+    return participants.filter((p) => p.isMinor).length;
+  }, [participants]);
+
+  // Queue-level counts (respecting Minor filter so tab badges always match visible leads)
   const queueCounts = useMemo(() => {
     const counts = {
       hot: 0,
@@ -667,7 +710,7 @@ export function StaffAttendanceReportsTab({
       snoozed: 0,
       nope: 0,
     };
-    for (const p of participants) {
+    for (const p of ageFilteredParticipants) {
       if (p.bucket === 'hot') {
         counts.hot++;
         if (p.returnedSinceOutreach) counts.returnedHot++;
@@ -679,13 +722,13 @@ export function StaffAttendanceReportsTab({
       else if (p.bucket === 'nope') counts.nope++;
     }
     return counts;
-  }, [participants]);
+  }, [ageFilteredParticipants]);
 
   // Participants in the currently selected queue (or full directory in Contacts mode)
   const queueParticipants = useMemo(() => {
     if (isContactsMode) {
-      if (contactsStatusFilter === 'all') return participants;
-      return participants.filter((p) => {
+      if (contactsStatusFilter === 'all') return ageFilteredParticipants;
+      return ageFilteredParticipants.filter((p) => {
         if (contactsStatusFilter === 'active_checked_in') {
           return p.bucket === 'active' && p.totalCheckIns > 0;
         }
@@ -695,7 +738,7 @@ export function StaffAttendanceReportsTab({
         return p.bucket === contactsStatusFilter;
       });
     }
-    return participants.filter((p) => {
+    return ageFilteredParticipants.filter((p) => {
       if (activeQueue === 'snoozed_nope') {
         if (snoozedSubFilter === 'snoozed') return p.bucket === 'snoozed';
         if (snoozedSubFilter === 'nope') return p.bucket === 'nope';
@@ -703,7 +746,7 @@ export function StaffAttendanceReportsTab({
       }
       return p.bucket === activeQueue;
     });
-  }, [participants, isContactsMode, contactsStatusFilter, activeQueue, snoozedSubFilter]);
+  }, [ageFilteredParticipants, isContactsMode, contactsStatusFilter, activeQueue, snoozedSubFilter]);
 
   const queueVerifiedCounts = useMemo(() => {
     let known = 0;
@@ -1150,6 +1193,27 @@ export function StaffAttendanceReportsTab({
             </div>
 
             <select
+              aria-label="Filter by Minor Status"
+              value={minorFilter}
+              onChange={(e) => setMinorFilter(e.target.value as MinorFilter)}
+              className={`px-3 py-2 rounded-xl border text-xs font-bold focus:outline-none focus:ring-2 cursor-pointer ${
+                minorFilter === 'exclude_minors' || minorFilter === 'adults_only'
+                  ? 'border-emerald-200 bg-emerald-50/70 text-emerald-900 focus:ring-emerald-500/30'
+                  : minorFilter === 'minors_only'
+                  ? 'border-rose-300 bg-rose-50 text-rose-900 focus:ring-rose-500/30'
+                  : 'border-stone-200 bg-white text-stone-700 focus:ring-indigo-500/30'
+              }`}
+            >
+              <option value="exclude_minors">
+                🛡️ Hide Minors ({hiddenMinorsCount} hidden)
+              </option>
+              <option value="adults_only">Adults Only (Minor = No)</option>
+              <option value="all">All Ages (Include Minors)</option>
+              <option value="minors_only">Minors Only (Minor = Yes)</option>
+              <option value="minor_unknown">Minor: Unknown / Blank</option>
+            </select>
+
+            <select
               aria-label="Filter by Funnel Stage"
               value={funnelFilter}
               onChange={(e) => setFunnelFilter(e.target.value as FunnelFilter)}
@@ -1365,7 +1429,9 @@ export function StaffAttendanceReportsTab({
               <div
                 key={p.accountId}
                 className={`rounded-2xl bg-white border transition-all shadow-2xs ${
-                  p.bucket === 'hot' && p.returnedSinceOutreach
+                  p.isMinor
+                    ? 'border-rose-300 bg-rose-50/25 ring-1 ring-rose-100'
+                    : p.bucket === 'hot' && p.returnedSinceOutreach
                     ? 'border-emerald-300 ring-1 ring-emerald-100'
                     : p.bucket === 'hot' && p.needsFollowUp
                     ? 'border-amber-300 ring-1 ring-amber-100'
@@ -1380,6 +1446,13 @@ export function StaffAttendanceReportsTab({
                       <span className="font-fredoka font-bold text-base text-stone-900 truncate">
                         {p.name}
                       </span>
+
+                      {p.isMinor && (
+                        <span className="px-2 py-0.5 rounded-full bg-rose-600 text-white text-[10px] font-black uppercase tracking-wider inline-flex items-center gap-1 shadow-2xs">
+                          <ShieldAlert className="w-3 h-3" />
+                          MINOR
+                        </span>
+                      )}
 
                       {p.membershipStatus && (
                         <span className="px-2 py-0.5 rounded-full bg-stone-100 text-stone-600 text-[10px] font-bold uppercase tracking-wider">
@@ -1613,6 +1686,32 @@ export function StaffAttendanceReportsTab({
                       )}`}
                     >
                       {FUNNEL_STAGE_OPTIONS.map((opt) => (
+                        <option key={opt.value || 'untagged'} value={opt.value} className="bg-white text-stone-800">
+                          {opt.label}
+                        </option>
+                      ))}
+                    </select>
+
+                    {/* Inline Minor Field Selector (Neon Field 85) */}
+                    <select
+                      aria-label={`Minor status for ${p.name}`}
+                      disabled={isSaving}
+                      value={p.minor || ''}
+                      onChange={(e) => {
+                        const nextMinor = e.target.value as MinorStatus;
+                        handleQuickUpdate(
+                          p,
+                          { minor: nextMinor },
+                          nextMinor
+                            ? `Updated Minor status for ${p.name} to "${nextMinor}" in Neon One.`
+                            : `Cleared Minor status for ${p.name}.`
+                        );
+                      }}
+                      className={`px-2 py-1.5 rounded-xl text-xs font-bold border cursor-pointer focus:outline-none focus:ring-2 focus:ring-indigo-500/30 disabled:opacity-50 ${minorBadgeClasses(
+                        p.minor || ''
+                      )}`}
+                    >
+                      {MINOR_OPTIONS.map((opt) => (
                         <option key={opt.value || 'untagged'} value={opt.value} className="bg-white text-stone-800">
                           {opt.label}
                         </option>
@@ -2271,6 +2370,12 @@ export function StaffAttendanceReportsTab({
                   <span className="px-2 py-0.5 rounded-full bg-white/15 text-stone-200 font-mono text-[10px] font-bold">
                     ID #{drawerParticipant.accountId}
                   </span>
+                  {drawerParticipant.isMinor && (
+                    <span className="px-2 py-0.5 rounded-full bg-rose-600 text-white text-[10px] font-black uppercase tracking-wider inline-flex items-center gap-1">
+                      <ShieldAlert className="w-3 h-3" />
+                      MINOR
+                    </span>
+                  )}
                   {drawerParticipant.returnedSinceOutreach && (
                     <span className="px-2 py-0.5 rounded-full bg-emerald-500/25 border border-emerald-400/40 text-emerald-200 text-[10px] font-bold">
                       🎉 Returned!
@@ -2299,6 +2404,39 @@ export function StaffAttendanceReportsTab({
 
             {/* Drawer Scrollable Body */}
             <div className="flex-1 overflow-y-auto p-5 space-y-5">
+              {/* Minor Safety Guardrail Banner */}
+              {drawerParticipant.isMinor ? (
+                <div className="p-4 rounded-2xl bg-rose-50 border-2 border-rose-300 text-rose-950 space-y-2.5">
+                  <div className="flex items-start gap-2.5">
+                    <ShieldAlert className="w-5 h-5 text-rose-600 shrink-0 mt-0.5" />
+                    <div className="text-xs">
+                      <p className="font-extrabold text-rose-800 uppercase tracking-wide">
+                        Minor Account — Do Not Contact Directly
+                      </p>
+                      <p className="mt-0.5 text-rose-900">
+                        This account is marked <strong>Minor: Yes</strong> in Neon One. Google Voice outreach buttons are locked to prevent accidental direct contact with a minor.
+                      </p>
+                    </div>
+                  </div>
+                  <label className="flex items-center gap-2 pt-1 text-xs font-bold text-rose-900 cursor-pointer select-none">
+                    <input
+                      type="checkbox"
+                      checked={minorOutreachConfirmed}
+                      onChange={(e) => setMinorOutreachConfirmed(e.target.checked)}
+                      className="rounded border-rose-400 text-rose-600 focus:ring-rose-500 cursor-pointer"
+                    />
+                    <span>I confirm this phone belongs to a parent/guardian (unlock outreach)</span>
+                  </label>
+                </div>
+              ) : (drawerParticipant.minor === 'Unknown' || !drawerParticipant.minor) ? (
+                <div className="px-3.5 py-2.5 rounded-xl bg-amber-50 border border-amber-200 text-amber-900 text-xs flex items-center gap-2">
+                  <AlertTriangle className="w-4 h-4 text-amber-600 shrink-0" />
+                  <span>
+                    <strong>Minor status is {drawerParticipant.minor || 'Untagged'}</strong> — double-check age before texting or calling directly.
+                  </span>
+                </div>
+              ) : null}
+
               {/* Quick Profile Metadata Bar */}
               <div className="p-3.5 rounded-2xl bg-stone-50 border border-stone-200 flex flex-wrap items-center justify-between gap-2.5">
                 <div className="flex flex-wrap items-center gap-2">
@@ -2349,6 +2487,31 @@ export function StaffAttendanceReportsTab({
                     )}`}
                   >
                     {FUNNEL_STAGE_OPTIONS.map((opt) => (
+                      <option key={opt.value || 'untagged'} value={opt.value} className="bg-white text-stone-800">
+                        {opt.label}
+                      </option>
+                    ))}
+                  </select>
+
+                  <select
+                    aria-label="Participant Minor Status"
+                    value={drawerParticipant.minor || ''}
+                    onChange={(e) => {
+                      const nextMinor = e.target.value as MinorStatus;
+                      setMinorOutreachConfirmed(false);
+                      handleQuickUpdate(
+                        drawerParticipant,
+                        { minor: nextMinor },
+                        nextMinor
+                          ? `Updated Minor status to "${nextMinor}".`
+                          : 'Cleared Minor status.'
+                      );
+                    }}
+                    className={`px-2.5 py-1.5 rounded-xl text-xs font-bold border cursor-pointer ${minorBadgeClasses(
+                      drawerParticipant.minor || ''
+                    )}`}
+                  >
+                    {MINOR_OPTIONS.map((opt) => (
                       <option key={opt.value || 'untagged'} value={opt.value} className="bg-white text-stone-800">
                         {opt.label}
                       </option>
@@ -2516,7 +2679,11 @@ export function StaffAttendanceReportsTab({
                 />
 
                 {/* Google Voice Primary Action Buttons */}
-                {toE164Phone(drawerParticipant.phone) ? (
+                {drawerParticipant.isMinor && !minorOutreachConfirmed ? (
+                  <div className="p-3.5 rounded-xl bg-rose-50 border border-rose-200 text-xs text-rose-800 font-semibold text-center">
+                    🛡️ Outreach locked for Minor account. Check the parent/guardian confirmation box above if you need to contact a parent/guardian.
+                  </div>
+                ) : toE164Phone(drawerParticipant.phone) ? (
                   <div className="space-y-2">
                     <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                       <button

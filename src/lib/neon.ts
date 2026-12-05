@@ -18,6 +18,7 @@ import {
   GiveGetServiceCategory,
   KioskDisplaySettings,
   VerifiedStatus,
+  MinorStatus,
   FunnelStage,
   LeadStatus,
   RetentionReportsResponse,
@@ -225,6 +226,7 @@ export async function fetchMemberProfileByAccountId(
     let parsedOutreachCooldownUntil: string | undefined = undefined;
     let parsedPhotoAlbumUrl: string | undefined = undefined;
     let parsedStaffNotes: string | undefined = undefined;
+    let parsedMinor: MinorStatus | undefined = undefined;
 
     const customFields: any[] = ind.accountCustomFields || [];
     for (const field of customFields) {
@@ -485,6 +487,13 @@ export async function fetchMemberProfileByAccountId(
           parsedStaffNotes = rawVal;
         }
       }
+
+      if (fieldId === '85' || fieldName === 'minor') {
+        const lower = singleOptionText.toLowerCase();
+        if (lower === 'yes') parsedMinor = 'Yes';
+        else if (lower === 'no') parsedMinor = 'No';
+        else if (lower === 'unknown') parsedMinor = 'Unknown';
+      }
     }
 
     // Determine if constituent is a Neon One System User (Staff access)
@@ -629,6 +638,7 @@ export async function fetchMemberProfileByAccountId(
       outreachCooldownUntil: parsedOutreachCooldownUntil,
       photoAlbumUrl: parsedPhotoAlbumUrl,
       staffNotes: parsedStaffNotes,
+      minor: parsedMinor,
     };
 
     // Auto-sync Giving Tuesday donations for 1:1 Buddy Bucks in the background
