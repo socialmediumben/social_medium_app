@@ -1,4 +1,4 @@
-export const APP_VERSION = '4.7.0';
+export const APP_VERSION = '4.8.0';
 
 export interface ChangelogRelease {
   version: string;
@@ -8,6 +8,18 @@ export interface ChangelogRelease {
 }
 
 export const CHANGELOG: ChangelogRelease[] = [
+  {
+    version: '4.8.0',
+    date: '2026-12-05',
+    title: 'Attendance Reports & Member Retention Funnel (Staff Operations)',
+    changes: [
+      'New Attendance Reports Tab (/staff?tab=attendance): Added a dedicated Member Retention workflow inside Staff Operations powered by live Neon One Space & Club Check-Ins.',
+      'Priority Retention Queues: Organized participants into strict rolling check-in queues — 🔥 Hot Leads (Priority 0 with 🎉 Returned! and 14d+ Follow-Up callouts), LMBNT (31–60d), LQBNT (91–180d), ATBNTY (366+d), and a ❄️ Snoozed / Nope audit view.',
+      'Neon One Custom Field Integration: Auto-discovers and syncs Verified (Known/Unknown), Funnel Stage (Nope / Special Interests / Participant / Active / Leader), Lead Status (Hot / Cold), Outreach Cooldown Until (+30d / +90d / +365d), and Photo Album URL.',
+      'Fast Inline Triage Controls: Toggle Known/Unknown in 1 click, update Funnel Stage inline, open or attach a member Google Photos album link, and expand any row to inspect their last 5 check-ins and outreach history.',
+      'Google Voice Outreach Drawer: Includes editable personalized text templates ({FirstName}, {LastCheckIn}, {LastDate}), 1-click Text & Call in Google Voice deep links with automatic clipboard copy, and 1-click Hot / Cold / Nope / Log Attempt outcomes that write directly to Neon One activities.',
+    ],
+  },
   {
     version: '4.7.0',
     date: '2026-11-30',
