@@ -76,7 +76,8 @@ export function loadBuddyBubble(accountId?: string | null): BuddyBubbleMember[] 
  */
 export function saveBuddyBubble(
   accountId: string,
-  buddies: BuddyBubbleMember[]
+  buddies: BuddyBubbleMember[],
+  options?: { skipCloudSync?: boolean }
 ): BuddyBubbleState {
   const cleanId = String(accountId).trim();
   const state: BuddyBubbleState = {
@@ -95,8 +96,8 @@ export function saveBuddyBubble(
         })
       );
 
-      // Async cloud sync for authenticated non-sandbox members
-      if (!isSandboxAccount(cleanId)) {
+      // Async Neon One cloud sync for authenticated non-sandbox members (Field 133: "Buddy Bubble")
+      if (!isSandboxAccount(cleanId) && !options?.skipCloudSync) {
         syncBuddyBubbleToCloud(cleanId, buddies).catch(() => {});
       }
     } catch (e) {
@@ -174,10 +175,9 @@ export function addBuddyToBubble(
     updatedList = [fullBuddy, ...currentBuddies];
   }
 
-  saveBuddyBubble(cleanId, updatedList);
-
-  // 2. BIDIRECTIONAL: Also add User A to User B's bubble!
+  // 2. BIDIRECTIONAL: Also add User A to User B's bubble locally & in Neon One!
   if (currentMemberProfile) {
+    saveBuddyBubble(cleanId, updatedList, { skipCloudSync: true });
     try {
       const myRecord = convertProfileToBuddyMember(currentMemberProfile);
       const recipientBuddies = loadBuddyBubble(buddyId);
@@ -196,7 +196,7 @@ export function addBuddyToBubble(
         updatedRecipientList = [myRecord, ...recipientBuddies];
       }
 
-      // Save to recipient's local storage key
+      // Save to recipient's local storage key (same-device convenience)
       const rTargetId = isSandboxAccount(buddyId) ? SANDBOX_ACCOUNT_ID : buddyId;
       localStorage.setItem(
         getBuddyBubbleStorageKey(rTargetId),
@@ -207,18 +207,18 @@ export function addBuddyToBubble(
         })
       );
 
-      // Push reciprocal connection to cloud proxy so recipient's device gets it
+      // Sync both User A and User B directly to Neon One "Buddy Bubble" custom field (Field 133)
       if (!isSandboxAccount(cleanId) && !isSandboxAccount(buddyId)) {
-        import('./neon').then(({ updateGlobalAppSettings }) => {
-          updateGlobalAppSettings({
-            [`buddy_bubble_${cleanId}`]: JSON.stringify(updatedList),
-            [`buddy_bubble_${buddyId}`]: JSON.stringify(updatedRecipientList),
-          }).catch(() => {});
+        syncBuddyBubbleToCloud(cleanId, updatedList, {
+          targetAccountId: buddyId,
+          myProfile: myRecord,
         }).catch(() => {});
       }
     } catch (e) {
       console.warn('Bidirectional buddy addition notice:', e);
     }
+  } else {
+    saveBuddyBubble(cleanId, updatedList);
   }
 
   return { success: true, buddies: updatedList, alreadyAdded };
@@ -418,25 +418,30 @@ export async function resolveBuddyFromScanOrUid(
 }
 
 /**
- * Cloud sync for outbound connections.
+ * Cloud sync for outbound Buddy Bubble connections directly to Neon One (Field 133: "Buddy Bubble").
  */
 async function syncBuddyBubbleToCloud(
   accountId: string,
-  buddies: BuddyBubbleMember[]
+  buddies: BuddyBubbleMember[],
+  reciprocalBuddy?: {
+    targetAccountId: string;
+    myProfile: BuddyBubbleMember;
+  }
 ): Promise<void> {
   if (isSandboxAccount(accountId) || !accountId) return;
 
   try {
-    const { updateGlobalAppSettings } = await import('./neon');
-    await updateGlobalAppSettings({
-      [`buddy_bubble_${accountId}`]: JSON.stringify(buddies),
+    const { saveNeonBuddyBubble } = await import('./neon');
+    await saveNeonBuddyBubble(accountId, {
+      buddies,
+      ...(reciprocalBuddy ? { reciprocalBuddy } : {}),
     });
   } catch (_) {}
 }
 
 /**
- * Background refresh of buddies' profiles AND synchronization of inbound friends
- * who added this account from other devices.
+ * Background refresh of buddies' profiles AND cloud synchronization directly with
+ * Neon One's "Buddy Bubble" custom field (Field 133).
  */
 export async function refreshBuddyProfiles(
   accountId: string,
@@ -447,31 +452,54 @@ export async function refreshBuddyProfiles(
   }
 
   let updated = [...buddies];
-  let hasChanges = false;
+  let hasLocalChanges = false;
+  let needsPushToNeon = false;
 
-  // 1. Fetch inbound friends from cloud settings proxy
+  // 1. Fetch cloud Buddy Bubble directly from Neon One (Field 133)
   try {
-    const { fetchGlobalAppSettings } = await import('./neon');
-    const settings = await fetchGlobalAppSettings();
-    if (settings && settings[`buddy_bubble_${accountId}`]) {
-      const cloudBuddies: BuddyBubbleMember[] = JSON.parse(settings[`buddy_bubble_${accountId}`]);
-      if (Array.isArray(cloudBuddies)) {
-        cloudBuddies.forEach((cb) => {
-          const exists = updated.some(
-            (b) => b.accountId.toLowerCase() === cb.accountId.toLowerCase()
+    const { fetchNeonBuddyBubble } = await import('./neon');
+    const neonRes = await fetchNeonBuddyBubble(accountId);
+    if (neonRes.success) {
+      const cloudBuddies = neonRes.buddies || [];
+      cloudBuddies.forEach((cb) => {
+        if (!cb.accountId || cb.accountId.toLowerCase() === accountId.toLowerCase()) return;
+        const idx = updated.findIndex(
+          (b) => b.accountId.toLowerCase() === cb.accountId.toLowerCase()
+        );
+        if (idx < 0) {
+          updated.unshift(cb);
+          hasLocalChanges = true;
+        } else {
+          // Merge cloud flags (e.g. favorite / bubbleIds) while preserving locally cached avatar/interests
+          const mergedBubbleIds = Array.from(
+            new Set([...(updated[idx].bubbleIds || []), ...(cb.bubbleIds || [])])
           );
-          if (!exists && cb.accountId.toLowerCase() !== accountId.toLowerCase()) {
-            updated.unshift(cb);
-            hasChanges = true;
+          const mergedFavorite = Boolean(updated[idx].isFavorite || cb.isFavorite);
+          if (
+            mergedBubbleIds.length !== (updated[idx].bubbleIds || []).length ||
+            mergedFavorite !== Boolean(updated[idx].isFavorite)
+          ) {
+            updated[idx] = {
+              ...updated[idx],
+              bubbleIds: mergedBubbleIds.length > 0 ? mergedBubbleIds : undefined,
+              isFavorite: mergedFavorite || undefined,
+            };
+            hasLocalChanges = true;
           }
-        });
+        }
+      });
+
+      // If localStorage has buddies not yet stored in Neon One (e.g., migrating legacy local buddies), push them up!
+      const cloudIds = new Set(cloudBuddies.map((b) => b.accountId.toLowerCase()));
+      if (updated.some((b) => !cloudIds.has(b.accountId.toLowerCase()))) {
+        needsPushToNeon = true;
       }
     }
   } catch (_) {}
 
-  // 2. Refresh avatar/level/title for existing buddies
+  // 2. Refresh live avatar/level/title/interests for existing buddies
   await Promise.all(
-    updated.slice(0, 8).map(async (buddy, index) => {
+    updated.slice(0, 12).map(async (buddy, index) => {
       try {
         const res = await fetchMemberProfileByAccountId(buddy.accountId);
         if (res.success && res.member) {
@@ -480,12 +508,14 @@ export async function refreshBuddyProfiles(
           const freshLevel = m.level;
           const freshBadge = m.levelBadge;
           const freshTitle = m.levelTitle;
+          const freshInterests = m.interests;
 
           if (
             (freshAvatar && freshAvatar !== buddy.buddyAvatar) ||
             (freshLevel && freshLevel !== buddy.level) ||
             (freshBadge && freshBadge !== buddy.levelBadge) ||
-            (freshTitle && freshTitle !== buddy.levelTitle)
+            (freshTitle && freshTitle !== buddy.levelTitle) ||
+            (freshInterests && freshInterests.length > 0 && (!buddy.interests || buddy.interests.length === 0))
           ) {
             updated[index] = {
               ...buddy,
@@ -493,16 +523,19 @@ export async function refreshBuddyProfiles(
               level: freshLevel || buddy.level,
               levelBadge: freshBadge || buddy.levelBadge,
               levelTitle: freshTitle || buddy.levelTitle,
+              interests: freshInterests && freshInterests.length > 0 ? freshInterests : buddy.interests,
             };
-            hasChanges = true;
+            hasLocalChanges = true;
           }
         }
       } catch (_) {}
     })
   );
 
-  if (hasChanges) {
-    saveBuddyBubble(accountId, updated);
+  if (hasLocalChanges) {
+    saveBuddyBubble(accountId, updated, { skipCloudSync: !needsPushToNeon });
+  } else if (needsPushToNeon) {
+    syncBuddyBubbleToCloud(accountId, updated).catch(() => {});
   }
 
   return updated;
@@ -1327,7 +1360,7 @@ export async function checkInMemberToBubble(
 }
 
 /**
- * Cloud sync for user's custom bubble groups to global settings proxy.
+ * Cloud sync for user's custom bubble groups directly to Neon One (Field 133: "Buddy Bubble").
  */
 async function syncCustomBubblesToCloud(
   accountId: string,
@@ -1335,15 +1368,15 @@ async function syncCustomBubblesToCloud(
 ): Promise<void> {
   if (isSandboxAccount(accountId) || !accountId) return;
   try {
-    const { updateGlobalAppSettings } = await import('./neon');
-    await updateGlobalAppSettings({
-      [`custom_bubbles_${accountId}`]: JSON.stringify(groups),
+    const { saveNeonBuddyBubble } = await import('./neon');
+    await saveNeonBuddyBubble(accountId, {
+      customBubbles: groups,
     });
   } catch (_) {}
 }
 
 /**
- * Cloud sync fetch of custom bubbles from global settings proxy.
+ * Cloud sync fetch of custom bubbles directly from Neon One (Field 133: "Buddy Bubble").
  */
 export async function refreshCustomBubbles(
   accountId: string,
@@ -1352,29 +1385,44 @@ export async function refreshCustomBubbles(
   if (!accountId || isSandboxAccount(accountId)) return currentGroups;
 
   try {
-    const { fetchGlobalAppSettings } = await import('./neon');
-    const settings = await fetchGlobalAppSettings();
-    if (settings && settings[`custom_bubbles_${accountId}`]) {
-      const cloudGroups: CustomBubbleGroup[] = JSON.parse(settings[`custom_bubbles_${accountId}`]);
-      if (Array.isArray(cloudGroups)) {
-        // Merge cloud groups
-        let merged = [...currentGroups];
-        let changed = false;
-        cloudGroups.forEach((cg) => {
-          const idx = merged.findIndex((g) => g.id === cg.id);
-          if (idx < 0) {
-            merged.push(cg);
-            changed = true;
-          } else if (new Date(cg.updatedAt) > new Date(merged[idx].updatedAt)) {
-            merged[idx] = cg;
-            changed = true;
-          }
-        });
-        if (changed) {
-          saveUserCustomBubbles(accountId, merged);
-          return merged;
+    const { fetchNeonBuddyBubble } = await import('./neon');
+    const neonRes = await fetchNeonBuddyBubble(accountId);
+    if (neonRes.success) {
+      const cloudGroups = neonRes.customBubbles || [];
+      let merged = [...currentGroups];
+      let hasLocalChanges = false;
+
+      cloudGroups.forEach((cg) => {
+        const idx = merged.findIndex((g) => g.id === cg.id);
+        if (idx < 0) {
+          merged.push(cg);
+          hasLocalChanges = true;
+        } else if (new Date(cg.updatedAt) > new Date(merged[idx].updatedAt)) {
+          merged[idx] = cg;
+          hasLocalChanges = true;
+        }
+      });
+
+      // Push any local-only custom bubbles up to Neon One automatically
+      const cloudIds = new Set(cloudGroups.map((g) => g.id));
+      const needsPushToNeon = merged.some((g) => !cloudIds.has(g.id));
+
+      if (hasLocalChanges) {
+        if (typeof window !== 'undefined') {
+          try {
+            localStorage.setItem(getCustomBubbleStorageKey(accountId), JSON.stringify(merged));
+            window.dispatchEvent(
+              new CustomEvent('sm_custom_bubbles_updated', {
+                detail: { accountId, bubbles: merged, count: merged.length },
+              })
+            );
+          } catch (_) {}
         }
       }
+      if (needsPushToNeon) {
+        syncCustomBubblesToCloud(accountId, merged).catch(() => {});
+      }
+      return merged;
     }
   } catch (_) {}
 

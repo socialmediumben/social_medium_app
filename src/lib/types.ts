@@ -539,6 +539,58 @@ export interface RetentionMessageTemplate {
   buckets?: string[];
 }
 
+export interface BuddyBubbleSummaryItem {
+  accountId: string;
+  name: string;
+  preferredName?: string;
+  isFavorite?: boolean;
+  bubbleIds?: string[];
+  addedAt?: string;
+}
+
+export interface CustomBubbleSummaryItem {
+  id: string;
+  name: string;
+  icon: string;
+  memberCount?: number;
+}
+
+export interface ParticipantBuddyBubble {
+  buddies: BuddyBubbleSummaryItem[];
+  customBubbles: CustomBubbleSummaryItem[];
+}
+
+export interface SecretBubbleConnection {
+  accountId: string;
+  name: string;
+  label: string;
+  note?: string;
+  addedBy?: string;
+  addedAt?: string;
+}
+
+export interface SecretBubbleConnectInput {
+  accountIdA: string;
+  accountIdB: string;
+  label: string;
+  reciprocalLabel?: string;
+  note?: string;
+  staffName?: string;
+}
+
+export interface SecretBubbleMutationResponse {
+  success: boolean;
+  accountIdA?: string;
+  accountIdB?: string;
+  label?: string;
+  reciprocalLabel?: string;
+  secretBubbleA?: SecretBubbleConnection[];
+  secretBubbleB?: SecretBubbleConnection[];
+  participantA?: RetentionParticipant | null;
+  participantB?: RetentionParticipant | null;
+  error?: string;
+}
+
 export interface RetentionParticipant {
   accountId: string;
   firstName: string;
@@ -562,6 +614,8 @@ export interface RetentionParticipant {
   specialInterests: string[];
   interests: string[];
   customInterests?: string;
+  buddyBubble?: ParticipantBuddyBubble;
+  secretBubble?: SecretBubbleConnection[];
   totalCheckIns: number;
   firstCheckInDate?: string | null;
   firstCheckInDateFormatted?: string;

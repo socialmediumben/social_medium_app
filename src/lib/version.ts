@@ -1,4 +1,4 @@
-export const APP_VERSION = '5.5.0';
+export const APP_VERSION = '5.6.0';
 
 export interface ChangelogRelease {
   version: string;
@@ -8,6 +8,17 @@ export interface ChangelogRelease {
 }
 
 export const CHANGELOG: ChangelogRelease[] = [
+  {
+    version: '5.6.0',
+    date: '2026-12-05',
+    title: 'Neon One Cloud Sync for Buddy Bubbles, Staff-Only "Secret Bubble" & Friends Context in Reports',
+    changes: [
+      'Neon One Cloud Sync for Buddy Bubbles (Field 133): Member-generated Buddy Bubbles and Custom Bubble Groups now cloud-sync directly as compact JSON to Neon One\'s "Buddy Bubble" Multi-Line Text field (with bidirectional Neon syncing on pairing and automatic migration of existing local buddies — no longer lost on server restarts).',
+      'New Staff-Only "Secret Bubble" (Field 134): Staff can privately link any two Neon One accounts together with reciprocal relationship labels (Friend, Parent ↔ Child, Guardian ↔ Child, Spouse, Partner, Sibling, Mentor ↔ Mentee, etc.) and optional private staff notes stored in Neon One\'s "Secret Bubble" field — completely hidden from members and isolated from user-generated Buddy Bubbles.',
+      'Bubbles & Friends Visible Across All Reporting Tools: Retention Reports, Outreach Reports, and Contacts now display both 🫧 Member Buddy Bubbles (read-only) and 🕵️ Staff Secret Bubbles in row previews (toggleable via Row Fields), expanded profiles, and prominently inside the Google Voice Outreach Drawer right above the message composer — showing each friend\'s recent visit date and 1-click jump to open their profile.',
+      'Parent/Guardian Quick-Contact on Minors: When a Minor account has a Parent, Guardian, or Caregiver linked in Secret Bubble, the Minor safety banner inside the Outreach Drawer surfaces a 1-click button to jump straight to reaching out to the parent/guardian.',
+    ],
+  },
   {
     version: '5.5.0',
     date: '2026-12-05',

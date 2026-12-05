@@ -59,7 +59,9 @@ import {
   RetentionUpdateInput,
   RetentionMessageTemplate,
   SpecialInterestOption,
+  SecretBubbleConnection,
 } from '@/lib/types';
+import { SecretBubbleModal } from './SecretBubbleModal';
 import {
   fetchRetentionReports,
   updateRetentionParticipant,
@@ -96,6 +98,7 @@ type PreviewFieldKey =
   | 'minor'
   | 'interests'
   | 'specialInterests'
+  | 'bubbles'
   | 'notes'
   | 'photoAlbum'
   | 'outreachActivity';
@@ -106,6 +109,7 @@ const DEFAULT_PREVIEW_FIELDS: Record<PreviewFieldKey, boolean> = {
   minor: true,
   interests: false,
   specialInterests: true,
+  bubbles: true,
   notes: true,
   photoAlbum: true,
   outreachActivity: true,
@@ -117,6 +121,7 @@ const COMPACT_PREVIEW_FIELDS: Record<PreviewFieldKey, boolean> = {
   minor: false,
   interests: false,
   specialInterests: true,
+  bubbles: true,
   notes: false,
   photoAlbum: false,
   outreachActivity: false,
@@ -132,6 +137,7 @@ const PREVIEW_FIELD_DEFS: Array<{
   { key: 'minor', label: 'Minor', hint: 'Minor status inline dropdown' },
   { key: 'interests', label: 'Interests', hint: 'Self-selected & Custom Interests preview' },
   { key: 'specialInterests', label: 'Special Interests', hint: 'Staff Special Interests pills & quick edit' },
+  { key: 'bubbles', label: 'Bubbles', hint: 'Buddy Bubble friends & staff Secret Bubble links' },
   { key: 'notes', label: 'Staff Notes', hint: 'Notes snippet & quick button' },
   { key: 'photoAlbum', label: 'Photo Album', hint: 'Google Photos link & add button' },
   { key: 'outreachActivity', label: 'Reach Out & Activity', hint: 'Outreach attempts & activity pills' },
@@ -436,6 +442,10 @@ export function StaffAttendanceReportsTab({
   // Quick Staff Notes Modal (for row icon click)
   const [notesModalTarget, setNotesModalTarget] = useState<RetentionParticipant | null>(null);
   const [notesModalDraft, setNotesModalDraft] = useState<string>('');
+
+  // Staff-only Secret Bubble Manager Modal & auxiliary directory lookup for cross-jumping to Active friends
+  const [secretBubbleTargetId, setSecretBubbleTargetId] = useState<string | null>(null);
+  const [extraContactsById, setExtraContactsById] = useState<Record<string, RetentionParticipant>>({});
 
   // Per-Staff Personal Templates State
   const [templates, setTemplates] = useState<RetentionMessageTemplate[]>(DEFAULT_MESSAGE_TEMPLATES);
@@ -845,9 +855,83 @@ export function StaffAttendanceReportsTab({
     setMinorOutreachConfirmed(false);
   };
 
+  const participantsById = useMemo(() => {
+    const map = new Map<string, RetentionParticipant>();
+    for (const extra of Object.values(extraContactsById)) {
+      map.set(extra.accountId, extra);
+    }
+    for (const p of participants) {
+      map.set(p.accountId, p);
+    }
+    return map;
+  }, [participants, extraContactsById]);
+
   const drawerParticipant = useMemo(
-    () => participants.find((p) => p.accountId === drawerParticipantId) || null,
-    [participants, drawerParticipantId]
+    () => (drawerParticipantId ? participantsById.get(drawerParticipantId) || null : null),
+    [participantsById, drawerParticipantId]
+  );
+
+  const secretBubbleTarget = useMemo(
+    () => (secretBubbleTargetId ? participantsById.get(secretBubbleTargetId) || null : null),
+    [participantsById, secretBubbleTargetId]
+  );
+
+  // Jump straight to any connected Buddy or Secret Bubble contact's Outreach drawer (loads from cached directory if not in current queue)
+  const handleJumpToContact = useCallback(
+    async (targetAccountId: string) => {
+      const existing = participantsById.get(targetAccountId);
+      if (existing) {
+        openDrawer(existing);
+        return;
+      }
+      try {
+        const res = await fetchRetentionReports(false, true);
+        if (res.success && Array.isArray(res.participants)) {
+          const found = res.participants.find((c) => c.accountId === targetAccountId);
+          if (found) {
+            setExtraContactsById((prev) => ({ ...prev, [found.accountId]: found }));
+            openDrawer(found);
+            return;
+          }
+        }
+        showToast('error', `Could not find Neon account #${targetAccountId}.`);
+      } catch (_) {
+        showToast('error', `Failed to load contact #${targetAccountId}.`);
+      }
+    },
+    [participantsById, showToast]
+  );
+
+  const handleSecretBubbleUpdated = useCallback(
+    (
+      updates: Array<{
+        accountId: string;
+        participant?: RetentionParticipant | null;
+        secretBubble?: SecretBubbleConnection[];
+      }>
+    ) => {
+      setParticipants((prev) =>
+        prev.map((p) => {
+          const match = updates.find((u) => u.accountId === p.accountId);
+          if (!match) return p;
+          if (match.participant) return match.participant;
+          if (match.secretBubble) return { ...p, secretBubble: match.secretBubble };
+          return p;
+        })
+      );
+      setExtraContactsById((prev) => {
+        const next = { ...prev };
+        for (const u of updates) {
+          if (u.participant && next[u.accountId]) {
+            next[u.accountId] = u.participant;
+          } else if (u.secretBubble && next[u.accountId]) {
+            next[u.accountId] = { ...next[u.accountId], secretBubble: u.secretBubble };
+          }
+        }
+        return next;
+      });
+    },
+    []
   );
 
   // Open Personal Template Manager Modal
@@ -1297,6 +1381,9 @@ export function StaffAttendanceReportsTab({
           p.customInterests || '',
           ...(p.specialInterests || []),
           ...(p.interests || []),
+          ...(p.buddyBubble?.buddies || []).map((b) => b.name),
+          ...(p.buddyBubble?.customBubbles || []).map((g) => g.name),
+          ...(p.secretBubble || []).flatMap((c) => [c.name, c.label, c.note || '']),
         ]
           .join(' ')
           .toLowerCase();
@@ -2413,6 +2500,7 @@ export function StaffAttendanceReportsTab({
                       minor: true,
                       interests: true,
                       specialInterests: true,
+                      bubbles: true,
                       notes: true,
                       photoAlbum: true,
                       outreachActivity: true,
@@ -2911,6 +2999,69 @@ export function StaffAttendanceReportsTab({
                       </div>
                     )}
 
+                    {/* Inline Buddy Bubble & Secret Bubble Chips (when toggled ON in Preview) */}
+                    {previewFields.bubbles && (
+                      <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
+                        {(p.buddyBubble?.buddies || []).map((buddy) => (
+                          <button
+                            key={`bb-${buddy.accountId}`}
+                            type="button"
+                            onClick={() => handleJumpToContact(buddy.accountId)}
+                            title={`Member Buddy Bubble friend: ${buddy.name} · Click to open`}
+                            className="px-2 py-0.5 rounded-full bg-sky-50 hover:bg-sky-100 text-sky-900 border border-sky-200 text-[10px] font-bold inline-flex items-center gap-1 cursor-pointer transition-colors"
+                          >
+                            <span>🫧 {buddy.name}</span>
+                          </button>
+                        ))}
+                        {(p.buddyBubble?.customBubbles || []).map((grp) => (
+                          <span
+                            key={`cbg-${grp.id}`}
+                            title={`Member Custom Bubble: ${grp.name}`}
+                            className="px-2 py-0.5 rounded-full bg-cyan-50 text-cyan-900 border border-cyan-200 text-[10px] font-semibold inline-flex items-center gap-1"
+                          >
+                            <span>{grp.icon}</span>
+                            <span>{grp.name}</span>
+                          </span>
+                        ))}
+                        {(p.secretBubble || []).map((conn) => (
+                          <button
+                            key={`sb-${conn.accountId}`}
+                            type="button"
+                            onClick={() => handleJumpToContact(conn.accountId)}
+                            title={
+                              conn.note
+                                ? `Staff Secret Bubble (${conn.label}): ${conn.note} · Click to open`
+                                : `Staff Secret Bubble (${conn.label}) · Click to open`
+                            }
+                            className="px-2 py-0.5 rounded-full bg-slate-800 hover:bg-slate-700 text-white text-[10px] font-bold inline-flex items-center gap-1 cursor-pointer transition-colors"
+                          >
+                            <span>🕵️ {conn.name}</span>
+                            <span className="text-[9px] text-slate-300 font-semibold">
+                              ({conn.label})
+                            </span>
+                          </button>
+                        ))}
+                        <button
+                          type="button"
+                          onClick={() => setSecretBubbleTargetId(p.accountId)}
+                          title="Manage staff-only Secret Bubble connections"
+                          className="px-2 py-0.5 rounded-full bg-stone-50 hover:bg-slate-100 text-stone-500 hover:text-slate-800 border border-dashed border-stone-300 hover:border-slate-400 text-[10px] font-semibold inline-flex items-center gap-1 transition-colors cursor-pointer"
+                        >
+                          {(p.secretBubble || []).length > 0 ? (
+                            <>
+                              <Pencil className="w-2.5 h-2.5" />
+                              <span>Secret Bubble</span>
+                            </>
+                          ) : (
+                            <>
+                              <Plus className="w-2.5 h-2.5" />
+                              <span>Secret Bubble</span>
+                            </>
+                          )}
+                        </button>
+                      </div>
+                    )}
+
                     {/* Inline Staff Note Snippet if present */}
                     {previewFields.notes && (p.staffNotes || p.pinnedNote) && (
                       <p className="text-[11px] text-stone-600 line-clamp-1 flex items-center gap-1.5 pt-0.5">
@@ -3382,6 +3533,103 @@ export function StaffAttendanceReportsTab({
                                 ? 'None yet (required for Special Interests stage)'
                                 : 'None tagged yet'}
                             </p>
+                          )}
+                        </div>
+                      </div>
+                    </div>
+
+                    {/* Bubbles & Friends Card (Member Buddy Bubble + Staff-Only Secret Bubble) */}
+                    <div className="p-3 rounded-xl bg-white border border-stone-200/80 space-y-2.5">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div className="flex items-center gap-1.5 font-bold text-stone-700 uppercase tracking-wider text-[10px]">
+                          <Users className="w-3.5 h-3.5 text-sky-600" />
+                          <span>Bubbles &amp; Connections (Neon One)</span>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => setSecretBubbleTargetId(p.accountId)}
+                          className="px-2.5 py-1 rounded-lg bg-slate-800 hover:bg-slate-900 text-white font-bold text-[11px] inline-flex items-center gap-1 cursor-pointer transition-colors"
+                        >
+                          <EyeOff className="w-3 h-3 text-sky-300" />
+                          <span>Manage Secret Bubble</span>
+                        </button>
+                      </div>
+
+                      <div className="grid grid-cols-1 md:grid-cols-2 gap-3 pt-0.5">
+                        {/* Member-Generated Buddy Bubble (Read-Only) */}
+                        <div className="space-y-1.5">
+                          <p className="text-[10px] font-bold uppercase tracking-wider text-sky-800">
+                            🫧 Buddy Bubble (Member-Generated · Read-Only)
+                          </p>
+                          {(p.buddyBubble?.buddies || []).length > 0 ? (
+                            <div className="flex flex-wrap gap-1.5">
+                              {(p.buddyBubble?.buddies || []).map((b) => {
+                                const friend = participantsById.get(b.accountId);
+                                return (
+                                  <button
+                                    key={b.accountId}
+                                    type="button"
+                                    onClick={() => handleJumpToContact(b.accountId)}
+                                    className="px-2 py-0.5 rounded-full bg-sky-50 hover:bg-sky-100 border border-sky-200 text-sky-950 text-[11px] font-bold inline-flex items-center gap-1 cursor-pointer"
+                                  >
+                                    <span>🫧 {b.name}</span>
+                                    {friend?.lastCheckInDateFormatted && (
+                                      <span className="text-[10px] font-mono text-sky-700">
+                                        ({friend.daysSinceLastCheckIn === 0 ? 'Today' : `${friend.daysSinceLastCheckIn}d`})
+                                      </span>
+                                    )}
+                                  </button>
+                                );
+                              })}
+                            </div>
+                          ) : (
+                            <p className="text-stone-400 italic">No Buddy Bubble friends yet.</p>
+                          )}
+                          {(p.buddyBubble?.customBubbles || []).length > 0 && (
+                            <div className="flex flex-wrap items-center gap-1 pt-0.5">
+                              <span className="text-[10px] text-stone-500 font-semibold">Circles:</span>
+                              {(p.buddyBubble?.customBubbles || []).map((g) => (
+                                <span
+                                  key={g.id}
+                                  className="px-2 py-0.5 rounded-md bg-cyan-50 border border-cyan-200 text-cyan-900 text-[10px] font-semibold"
+                                >
+                                  {g.icon} {g.name}
+                                </span>
+                              ))}
+                            </div>
+                          )}
+                        </div>
+
+                        {/* Staff-Only Secret Bubble */}
+                        <div className="space-y-1.5">
+                          <p className="text-[10px] font-bold uppercase tracking-wider text-slate-700">
+                            🕵️ Secret Bubble (Staff-Only Private)
+                          </p>
+                          {(p.secretBubble || []).length > 0 ? (
+                            <div className="flex flex-wrap gap-1.5">
+                              {(p.secretBubble || []).map((conn) => {
+                                const linked = participantsById.get(conn.accountId);
+                                return (
+                                  <button
+                                    key={conn.accountId}
+                                    type="button"
+                                    onClick={() => handleJumpToContact(conn.accountId)}
+                                    title={conn.note || `Click to view ${conn.name}`}
+                                    className="px-2 py-0.5 rounded-full bg-slate-800 hover:bg-slate-700 text-white text-[11px] font-bold inline-flex items-center gap-1 cursor-pointer"
+                                  >
+                                    <span>🕵️ {conn.name}</span>
+                                    <span className="text-[10px] text-slate-300">({conn.label})</span>
+                                    {linked?.lastCheckInDateFormatted && (
+                                      <span className="text-[9px] font-mono text-sky-300">
+                                        · {linked.daysSinceLastCheckIn === 0 ? 'Today' : `${linked.daysSinceLastCheckIn}d`}
+                                      </span>
+                                    )}
+                                  </button>
+                                );
+                              })}
+                            </div>
+                          ) : (
+                            <p className="text-stone-400 italic">No staff-only Secret Bubble connections yet.</p>
                           )}
                         </div>
                       </div>
@@ -4107,6 +4355,30 @@ export function StaffAttendanceReportsTab({
                       </p>
                     </div>
                   </div>
+                  {/* Quick Parent/Guardian Shortcut if linked in Secret Bubble */}
+                  {(() => {
+                    const guardians = (drawerParticipant.secretBubble || []).filter((c) =>
+                      ['parent', 'guardian', 'caregiver'].includes(c.label.toLowerCase())
+                    );
+                    if (guardians.length === 0) return null;
+                    return (
+                      <div className="flex flex-wrap items-center gap-2 pt-1">
+                        {guardians.map((g) => (
+                          <button
+                            key={g.accountId}
+                            type="button"
+                            onClick={() => handleJumpToContact(g.accountId)}
+                            className="px-3 py-1.5 rounded-xl bg-rose-700 hover:bg-rose-800 text-white text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer shadow-xs"
+                          >
+                            <Send className="w-3.5 h-3.5" />
+                            <span>
+                              Reach Out to {g.label}: {g.name}
+                            </span>
+                          </button>
+                        ))}
+                      </div>
+                    );
+                  })()}
                   <label className="flex items-center gap-2 pt-1 text-xs font-bold text-rose-900 cursor-pointer select-none">
                     <input
                       type="checkbox"
@@ -4369,6 +4641,132 @@ export function StaffAttendanceReportsTab({
                   </div>
                 </div>
               )}
+
+              {/* Friends & Bubbles Context Card inside Drawer (so staff see friendships while messaging!) */}
+              <div className="p-3.5 rounded-2xl bg-sky-50/60 border border-sky-200/90 space-y-2.5">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-xs font-extrabold uppercase tracking-wider text-sky-950 inline-flex items-center gap-1.5">
+                    <Users className="w-3.5 h-3.5 text-sky-600" />
+                    <span>🫧 Friends &amp; Bubbles</span>
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => setSecretBubbleTargetId(drawerParticipant.accountId)}
+                    className="px-2.5 py-1 rounded-lg bg-slate-900 hover:bg-slate-800 text-white text-[11px] font-bold inline-flex items-center gap-1 cursor-pointer"
+                  >
+                    <EyeOff className="w-3 h-3 text-sky-300" />
+                    <span>
+                      {(drawerParticipant.secretBubble || []).length > 0
+                        ? 'Edit Secret Bubble'
+                        : '+ Secret Bubble'}
+                    </span>
+                  </button>
+                </div>
+
+                {/* Member Buddy Bubble (Read-Only) */}
+                <div className="space-y-1">
+                  <p className="text-[10px] font-bold uppercase tracking-wider text-sky-800">
+                    🫧 Buddy Bubble (Member-Generated)
+                  </p>
+                  {(drawerParticipant.buddyBubble?.buddies || []).length > 0 ? (
+                    <div className="flex flex-wrap gap-1.5">
+                      {(drawerParticipant.buddyBubble?.buddies || []).map((b) => {
+                        const friend = participantsById.get(b.accountId);
+                        return (
+                          <button
+                            key={b.accountId}
+                            type="button"
+                            onClick={() => handleJumpToContact(b.accountId)}
+                            title={
+                              friend?.lastCheckInDateFormatted
+                                ? `Last visited ${friend.lastCheckInDateFormatted} (${friend.lastCheckInSubject}) · Click to open`
+                                : 'Click to open contact'
+                            }
+                            className="px-2.5 py-1 rounded-full bg-white hover:bg-sky-100 border border-sky-300 text-sky-950 text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer transition-colors"
+                          >
+                            <span>🫧 {b.name}</span>
+                            {friend?.lastCheckInDateFormatted && (
+                              <span className="text-[10px] font-mono text-sky-700">
+                                ({friend.daysSinceLastCheckIn === 0 ? 'visited today' : `${friend.daysSinceLastCheckIn}d ago`})
+                              </span>
+                            )}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  ) : (
+                    <p className="text-xs text-stone-500 italic">No Buddy Bubble friends paired yet.</p>
+                  )}
+
+                  {(drawerParticipant.buddyBubble?.customBubbles || []).length > 0 && (
+                    <div className="flex flex-wrap items-center gap-1.5 pt-1">
+                      <span className="text-[10px] font-bold text-cyan-800 uppercase">Circles:</span>
+                      {(drawerParticipant.buddyBubble?.customBubbles || []).map((g) => (
+                        <span
+                          key={g.id}
+                          className="px-2 py-0.5 rounded-lg bg-white border border-cyan-200 text-cyan-950 text-[11px] font-semibold"
+                        >
+                          {g.icon} {g.name}
+                        </span>
+                      ))}
+                    </div>
+                  )}
+                </div>
+
+                {/* Staff-Only Secret Bubble */}
+                <div className="space-y-1 pt-1.5 border-t border-sky-200/70">
+                  <p className="text-[10px] font-bold uppercase tracking-wider text-slate-700">
+                    🕵️ Secret Bubble (Staff-Only Private)
+                  </p>
+                  {(drawerParticipant.secretBubble || []).length > 0 ? (
+                    <div className="space-y-1.5">
+                      {(drawerParticipant.secretBubble || []).map((conn) => {
+                        const linked = participantsById.get(conn.accountId);
+                        return (
+                          <div
+                            key={conn.accountId}
+                            className="px-2.5 py-1.5 rounded-xl bg-white border border-slate-200 flex items-center justify-between gap-2 text-xs"
+                          >
+                            <div className="min-w-0">
+                              <div className="flex flex-wrap items-center gap-1.5">
+                                <button
+                                  type="button"
+                                  onClick={() => handleJumpToContact(conn.accountId)}
+                                  className="font-bold text-slate-900 hover:text-indigo-700 cursor-pointer"
+                                >
+                                  {conn.name}
+                                </button>
+                                <span className="px-1.5 py-0.2 rounded-full bg-slate-800 text-white text-[10px] font-bold">
+                                  {conn.label}
+                                </span>
+                                {linked?.lastCheckInDateFormatted && (
+                                  <span className="text-[10px] font-mono text-stone-500">
+                                    ({linked.daysSinceLastCheckIn === 0 ? 'visited today' : `${linked.daysSinceLastCheckIn}d ago`})
+                                  </span>
+                                )}
+                              </div>
+                              {conn.note && (
+                                <p className="text-[11px] text-stone-500 truncate">{conn.note}</p>
+                              )}
+                            </div>
+                            <button
+                              type="button"
+                              onClick={() => handleJumpToContact(conn.accountId)}
+                              className="text-[11px] font-bold text-indigo-600 hover:text-indigo-800 shrink-0 cursor-pointer"
+                            >
+                              Open →
+                            </button>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  ) : (
+                    <p className="text-xs text-stone-500 italic">
+                      No staff-only links yet — click + Secret Bubble to connect friends/family privately.
+                    </p>
+                  )}
+                </div>
+              </div>
 
               {/* Section 1: Personalized Text Message + Google Voice Launchers */}
               <div className="space-y-3">
@@ -4676,6 +5074,18 @@ export function StaffAttendanceReportsTab({
             </div>
           </div>
         </div>
+      )}
+      {/* Staff-Only Secret Bubble Connections Modal */}
+      {secretBubbleTarget && (
+        <SecretBubbleModal
+          participant={secretBubbleTarget}
+          knownParticipants={participants}
+          staffDisplayName={staffDisplayName}
+          onClose={() => setSecretBubbleTargetId(null)}
+          onParticipantsUpdated={handleSecretBubbleUpdated}
+          onOpenContact={handleJumpToContact}
+          onToast={showToast}
+        />
       )}
     </div>
   );

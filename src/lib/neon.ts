@@ -26,6 +26,10 @@ import {
   RetentionUpdateResponse,
   RetentionMessageTemplate,
   SpecialInterestOption,
+  BuddyBubbleMember,
+  CustomBubbleGroup,
+  SecretBubbleConnectInput,
+  SecretBubbleMutationResponse,
 } from './types';
 import { calculateLevelFromXp } from './gamification';
 import { isSandboxAccount, INITIAL_SANDBOX_MEMBER } from './sandbox';
@@ -4504,4 +4508,155 @@ export async function resetStaffRetentionTemplates(staffId: string): Promise<voi
       method: 'DELETE',
     });
   } catch (_) {}
+}
+
+/**
+ * Fetches a member's Buddy Bubble + Custom Bubbles JSON directly from Neon One (Field 133).
+ */
+export async function fetchNeonBuddyBubble(accountId: string): Promise<{
+  success: boolean;
+  updatedAt?: string | null;
+  buddies: BuddyBubbleMember[];
+  customBubbles: CustomBubbleGroup[];
+  error?: string;
+}> {
+  if (!accountId || isSandboxAccount(accountId)) {
+    return { success: false, buddies: [], customBubbles: [] };
+  }
+  try {
+    const res = await fetch(
+      `${NEON_PROXY_URL}/api/buddy-bubble/${encodeURIComponent(accountId)}?_t=${Date.now()}`,
+      { cache: 'no-store' }
+    );
+    const data = await res.json().catch(() => null);
+    if (!res.ok || !data?.success) {
+      return {
+        success: false,
+        buddies: [],
+        customBubbles: [],
+        error: data?.error || `HTTP ${res.status}`,
+      };
+    }
+    return {
+      success: true,
+      updatedAt: data.updatedAt || null,
+      buddies: Array.isArray(data.buddies) ? data.buddies : [],
+      customBubbles: Array.isArray(data.customBubbles) ? data.customBubbles : [],
+    };
+  } catch (err: any) {
+    return {
+      success: false,
+      buddies: [],
+      customBubbles: [],
+      error: err?.message || 'Network error fetching Buddy Bubble from Neon One.',
+    };
+  }
+}
+
+/**
+ * Syncs a member's Buddy Bubble and/or Custom Bubbles JSON directly to Neon One (Field 133).
+ * Optionally also writes the reciprocal buddy entry onto targetAccountId's Neon Buddy Bubble field.
+ */
+export async function saveNeonBuddyBubble(
+  accountId: string,
+  payload: {
+    buddies?: BuddyBubbleMember[];
+    customBubbles?: CustomBubbleGroup[];
+    reciprocalBuddy?: {
+      targetAccountId: string;
+      myProfile: BuddyBubbleMember;
+    };
+  }
+): Promise<{
+  success: boolean;
+  reciprocalSynced?: boolean;
+  error?: string;
+}> {
+  if (!accountId || isSandboxAccount(accountId)) {
+    return { success: false };
+  }
+  try {
+    const res = await fetch(
+      `${NEON_PROXY_URL}/api/buddy-bubble/${encodeURIComponent(accountId)}`,
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
+      }
+    );
+    const data = await res.json().catch(() => null);
+    if (!res.ok || !data?.success) {
+      return {
+        success: false,
+        error: data?.error || `HTTP ${res.status}`,
+      };
+    }
+    return {
+      success: true,
+      reciprocalSynced: Boolean(data.reciprocalSynced),
+    };
+  } catch (err: any) {
+    return {
+      success: false,
+      error: err?.message || 'Network error saving Buddy Bubble to Neon One.',
+    };
+  }
+}
+
+/**
+ * Staff-only: Connects two accounts in Neon One's "Secret Bubble" (Field 134) reciprocally.
+ * Never modifies either member's user-generated Buddy Bubble (Field 133).
+ */
+export async function connectSecretBubble(
+  input: SecretBubbleConnectInput
+): Promise<SecretBubbleMutationResponse> {
+  try {
+    const res = await fetch(`${NEON_PROXY_URL}/api/secret-bubble/connect`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(input),
+    });
+    const data = await res.json().catch(() => null);
+    if (!res.ok || !data?.success) {
+      return {
+        success: false,
+        error: data?.error || `Failed to connect accounts (HTTP ${res.status}).`,
+      };
+    }
+    return data;
+  } catch (err: any) {
+    return {
+      success: false,
+      error: err?.message || 'Network error connecting Secret Bubble accounts.',
+    };
+  }
+}
+
+/**
+ * Staff-only: Removes a Secret Bubble link from both Neon One accounts (Field 134).
+ */
+export async function disconnectSecretBubble(
+  accountIdA: string,
+  accountIdB: string
+): Promise<SecretBubbleMutationResponse> {
+  try {
+    const res = await fetch(`${NEON_PROXY_URL}/api/secret-bubble/disconnect`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ accountIdA, accountIdB }),
+    });
+    const data = await res.json().catch(() => null);
+    if (!res.ok || !data?.success) {
+      return {
+        success: false,
+        error: data?.error || `Failed to disconnect accounts (HTTP ${res.status}).`,
+      };
+    }
+    return data;
+  } catch (err: any) {
+    return {
+      success: false,
+      error: err?.message || 'Network error disconnecting Secret Bubble accounts.',
+    };
+  }
 }
