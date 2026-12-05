@@ -65,11 +65,10 @@ import {
   addSpecialInterestOption,
 } from '@/lib/neon';
 
-type QueueTab = 'hot' | 'lmbnt' | 'lqbnt' | 'atbnty' | 'snoozed_nope';
+type QueueTab = 'hot' | 'new' | 'lmbnt' | 'lqbnt' | 'atbnty';
 type VerifiedFilter = 'Known' | 'Unknown' | 'All';
 type FunnelFilter = 'All' | 'Untagged' | 'Special Interests' | 'Participant' | 'Active' | 'Leader' | 'Nope';
-type SnoozedSubFilter = 'all' | 'snoozed' | 'nope';
-type ContactsStatusFilter = 'all' | 'hot' | 'active_checked_in' | 'lmbnt' | 'lqbnt' | 'atbnty' | 'snoozed' | 'nope' | 'never_checked_in';
+type ContactsStatusFilter = 'all' | 'hot' | 'new' | 'active_checked_in' | 'lmbnt' | 'lqbnt' | 'atbnty' | 'snoozed' | 'nope' | 'never_checked_in';
 type MinorFilter = 'exclude_minors' | 'adults_only' | 'all' | 'minors_only' | 'minor_unknown';
 type ContactsSortKey = 'name' | 'recent_checkin' | 'most_checkins' | 'recent_activity';
 type OutreachChannel = 'text' | 'call' | 'email' | 'in_person';
@@ -98,21 +97,27 @@ function minorBadgeClasses(minor: MinorStatus): string {
 
 const DEFAULT_MESSAGE_TEMPLATES: RetentionMessageTemplate[] = [
   {
+    id: 'new-welcome',
+    label: 'Welcome New Maker (New)',
+    buckets: ['new', 'hot'],
+    body: "Hey {FirstName}! It's {StaffName} from Social Medium Makerspace 👋 So glad you stopped by for {LastCheckIn} on {LastDate}! How was your first visit? Let me know if you have any questions or want to check out any upcoming clubs!",
+  },
+  {
     id: 'lmbnt-checkin',
-    label: 'Friendly Check-In (LMBNT)',
+    label: 'Friendly Check-In (Month)',
     buckets: ['lmbnt', 'hot'],
     body: "Hey {FirstName}! It's {StaffName} from Social Medium Makerspace 👋 Saw you last came in for {LastCheckIn} on {LastDate} and wanted to check in — are you working on any fun projects lately? Would love to see you back in the space soon!",
   },
   {
     id: 'lqbnt-reconnect',
-    label: 'Quarterly Reconnect (LQBNT)',
+    label: 'Quarterly Reconnect (Quarter)',
     buckets: ['lqbnt', 'hot'],
     body: "Hi {FirstName}! This is {StaffName} over at Social Medium Makerspace. It's been a little while since we saw you at {LastCheckIn} ({LastDate})! We've got awesome clubs and workshops coming up — let me know if there's anything you'd love to check out!",
   },
   {
     id: 'atbnty-winback',
-    label: 'Long-Time No See (ATBNTY)',
-    buckets: ['atbnty', 'snoozed_nope'],
+    label: 'Long-Time No See (Year)',
+    buckets: ['atbnty'],
     body: "Hey {FirstName}! {StaffName} here from Social Medium Makerspace. We were thinking of you since it's been a while since your last visit ({LastDate})! So much new stuff has happened in the space — we'd love to welcome you back anytime you want to drop in!",
   },
   {
@@ -206,6 +211,9 @@ function getDefaultTemplateForParticipant(
   if (p.bucket === 'hot') {
     return list.find((t) => t.id === 'hot-followup') || list[0];
   }
+  if (p.bucket === 'new') {
+    return list.find((t) => t.id === 'new-welcome') || list.find((t) => t.buckets?.includes('new')) || list[0];
+  }
   if (p.bucket === 'lqbnt') {
     return list.find((t) => t.id === 'lqbnt-reconnect') || list.find((t) => t.buckets?.includes('lqbnt')) || list[0];
   }
@@ -262,7 +270,6 @@ export function StaffAttendanceReportsTab({
   );
   const [funnelFilter, setFunnelFilter] = useState<FunnelFilter>('All');
   const [specialInterestFilter, setSpecialInterestFilter] = useState<string>('All');
-  const [snoozedSubFilter, setSnoozedSubFilter] = useState<SnoozedSubFilter>('all');
   const [contactsStatusFilter, setContactsStatusFilter] = useState<ContactsStatusFilter>('all');
   const [contactsSort, setContactsSort] = useState<ContactsSortKey>('name');
   const [currentPage, setCurrentPage] = useState<number>(1);
@@ -410,15 +417,13 @@ export function StaffAttendanceReportsTab({
         setSpecialInterestOptions(res.fieldMeta.specialInterests.options);
       }
 
-      // On initial load in Retention mode, if Hot Leads has 0 people but LMBNT has people, default smoothly to LMBNT
-      if (
-        !isContactsMode &&
-        !forceRefresh &&
-        res.summary &&
-        res.summary.counts.hot === 0 &&
-        res.summary.counts.lmbnt > 0
-      ) {
-        setActiveQueue((prev) => (prev === 'hot' ? 'lmbnt' : prev));
+      // On initial load in Retention mode, if Hot Leads has 0 people, default smoothly to New or Month
+      if (!isContactsMode && !forceRefresh && res.summary && res.summary.counts.hot === 0) {
+        if ((res.summary.counts.new || 0) > 0) {
+          setActiveQueue((prev) => (prev === 'hot' ? 'new' : prev));
+        } else if (res.summary.counts.lmbnt > 0) {
+          setActiveQueue((prev) => (prev === 'hot' ? 'lmbnt' : prev));
+        }
       }
 
       if (forceRefresh) {
@@ -463,7 +468,12 @@ export function StaffAttendanceReportsTab({
       }
       if (updatedParticipant) {
         setParticipants((prev) => {
-          if (!isContactsMode && updatedParticipant.bucket === 'active') {
+          if (
+            !isContactsMode &&
+            (updatedParticipant.bucket === 'active' ||
+              updatedParticipant.bucket === 'snoozed' ||
+              updatedParticipant.bucket === 'nope')
+          ) {
             return prev.filter((p) => p.accountId !== accountId);
           }
           const exists = prev.some((p) => p.accountId === accountId);
@@ -820,24 +830,22 @@ export function StaffAttendanceReportsTab({
   const queueCounts = useMemo(() => {
     const counts = {
       hot: 0,
+      new: 0,
       returnedHot: 0,
       needsFollowUpHot: 0,
       lmbnt: 0,
       lqbnt: 0,
       atbnty: 0,
-      snoozed: 0,
-      nope: 0,
     };
     for (const p of ageFilteredParticipants) {
       if (p.bucket === 'hot') {
         counts.hot++;
         if (p.returnedSinceOutreach) counts.returnedHot++;
         if (p.needsFollowUp) counts.needsFollowUpHot++;
-      } else if (p.bucket === 'lmbnt') counts.lmbnt++;
+      } else if (p.bucket === 'new') counts.new++;
+      else if (p.bucket === 'lmbnt') counts.lmbnt++;
       else if (p.bucket === 'lqbnt') counts.lqbnt++;
       else if (p.bucket === 'atbnty') counts.atbnty++;
-      else if (p.bucket === 'snoozed') counts.snoozed++;
-      else if (p.bucket === 'nope') counts.nope++;
     }
     return counts;
   }, [ageFilteredParticipants]);
@@ -856,15 +864,8 @@ export function StaffAttendanceReportsTab({
         return p.bucket === contactsStatusFilter;
       });
     }
-    return ageFilteredParticipants.filter((p) => {
-      if (activeQueue === 'snoozed_nope') {
-        if (snoozedSubFilter === 'snoozed') return p.bucket === 'snoozed';
-        if (snoozedSubFilter === 'nope') return p.bucket === 'nope';
-        return p.bucket === 'snoozed' || p.bucket === 'nope';
-      }
-      return p.bucket === activeQueue;
-    });
-  }, [ageFilteredParticipants, isContactsMode, contactsStatusFilter, activeQueue, snoozedSubFilter]);
+    return ageFilteredParticipants.filter((p) => p.bucket === activeQueue);
+  }, [ageFilteredParticipants, isContactsMode, contactsStatusFilter, activeQueue]);
 
   const queueVerifiedCounts = useMemo(() => {
     let known = 0;
@@ -958,25 +959,25 @@ export function StaffAttendanceReportsTab({
       shortDesc: 'Priority 0 — Engaged conversations & members who returned after outreach.',
       cooldownHint: 'Highlights 🎉 Returned! & 14+ day stale follow-ups',
     },
+    new: {
+      label: 'New (First Visit ≤30d)',
+      shortDesc: 'Brand new participants who checked in to the makerspace for the very first time in the last 30 days.',
+      cooldownHint: 'Great for welcome texts · Marking Cold sets a 30-day cooldown',
+    },
     lmbnt: {
-      label: 'LMBNT (31–60d)',
-      shortDesc: 'Last Month, But Not This — 0 check-ins in 0–30d, ≥1 check-in in 31–60d.',
+      label: 'Month (31–60d)',
+      shortDesc: 'Visited last month, not this month — 0 check-ins in 0–30d, ≥1 check-in in 31–60d.',
       cooldownHint: 'Marking Cold sets a 30-day cooldown',
     },
     lqbnt: {
-      label: 'LQBNT (91–180d)',
-      shortDesc: 'Last Quarter, But Not This — 0 check-ins in 0–90d, ≥1 check-in in 91–180d.',
+      label: 'Quarter (91–180d)',
+      shortDesc: 'Visited last quarter, not this quarter — 0 check-ins in 0–90d, ≥1 check-in in 91–180d.',
       cooldownHint: 'Marking Cold sets a 90-day cooldown',
     },
     atbnty: {
-      label: 'ATBNTY (366+d)',
-      shortDesc: 'All Time, But Not This Year — 0 check-ins in 0–365d, ≥1 check-in 366+d ago.',
+      label: 'Year (366+d)',
+      shortDesc: 'Visited previously, not in the past year — 0 check-ins in 0–365d, ≥1 check-in 366+d ago.',
       cooldownHint: 'Marking Cold sets a 365-day cooldown (or mark Nope)',
-    },
-    snoozed_nope: {
-      label: 'Snoozed / Nope',
-      shortDesc: 'Audit view of Cold cooldown accounts and permanently excluded Nope accounts.',
-      cooldownHint: 'Un-snooze or restore anytime',
     },
   };
 
@@ -1015,7 +1016,7 @@ export function StaffAttendanceReportsTab({
               </>
             ) : (
               <>
-                Work through rolling check-in retention queues (<strong>Hot Leads → LMBNT → LQBNT → ATBNTY</strong>), view recent staff activities &amp; notes, and reach out via <strong>Google Voice</strong>.
+                Work through rolling check-in retention queues (<strong>Hot Leads → New → Month → Quarter → Year</strong>), view recent staff activities &amp; notes, and reach out via <strong>Google Voice</strong>.
               </>
             )}
           </p>
@@ -1157,6 +1158,33 @@ export function StaffAttendanceReportsTab({
 
         <button
           type="button"
+          onClick={() => setActiveQueue('new')}
+          className={`p-3.5 rounded-2xl border text-left transition-all cursor-pointer ${
+            activeQueue === 'new'
+              ? 'bg-emerald-600 text-white border-emerald-600 shadow-md ring-2 ring-emerald-200'
+              : 'bg-white hover:bg-emerald-50/50 text-stone-800 border-stone-200'
+          }`}
+        >
+          <div className="flex items-center justify-between gap-2">
+            <span className="text-xs font-bold flex items-center gap-1.5">
+              <Sparkles className={`w-4 h-4 ${activeQueue === 'new' ? 'text-emerald-100' : 'text-emerald-600'}`} />
+              New
+            </span>
+            <span
+              className={`px-2 py-0.5 rounded-full text-xs font-black font-mono ${
+                activeQueue === 'new' ? 'bg-white/20 text-white' : 'bg-emerald-100 text-emerald-700'
+              }`}
+            >
+              {queueCounts.new}
+            </span>
+          </div>
+          <p className={`mt-1.5 text-[11px] ${activeQueue === 'new' ? 'text-emerald-100' : 'text-stone-500'}`}>
+            First visit in last 30d
+          </p>
+        </button>
+
+        <button
+          type="button"
           onClick={() => setActiveQueue('lmbnt')}
           className={`p-3.5 rounded-2xl border text-left transition-all cursor-pointer ${
             activeQueue === 'lmbnt'
@@ -1167,7 +1195,7 @@ export function StaffAttendanceReportsTab({
           <div className="flex items-center justify-between gap-2">
             <span className="text-xs font-bold flex items-center gap-1.5">
               <Calendar className={`w-4 h-4 ${activeQueue === 'lmbnt' ? 'text-indigo-200' : 'text-indigo-600'}`} />
-              LMBNT
+              Month
             </span>
             <span
               className={`px-2 py-0.5 rounded-full text-xs font-black font-mono ${
@@ -1194,7 +1222,7 @@ export function StaffAttendanceReportsTab({
           <div className="flex items-center justify-between gap-2">
             <span className="text-xs font-bold flex items-center gap-1.5">
               <CalendarRange className={`w-4 h-4 ${activeQueue === 'lqbnt' ? 'text-amber-200' : 'text-amber-600'}`} />
-              LQBNT
+              Quarter
             </span>
             <span
               className={`px-2 py-0.5 rounded-full text-xs font-black font-mono ${
@@ -1212,7 +1240,7 @@ export function StaffAttendanceReportsTab({
         <button
           type="button"
           onClick={() => setActiveQueue('atbnty')}
-          className={`p-3.5 rounded-2xl border text-left transition-all cursor-pointer ${
+          className={`p-3.5 rounded-2xl border text-left transition-all cursor-pointer col-span-2 sm:col-span-1 ${
             activeQueue === 'atbnty'
               ? 'bg-purple-700 text-white border-purple-700 shadow-md ring-2 ring-purple-200'
               : 'bg-white hover:bg-purple-50/50 text-stone-800 border-stone-200'
@@ -1221,7 +1249,7 @@ export function StaffAttendanceReportsTab({
           <div className="flex items-center justify-between gap-2">
             <span className="text-xs font-bold flex items-center gap-1.5">
               <History className={`w-4 h-4 ${activeQueue === 'atbnty' ? 'text-purple-200' : 'text-purple-600'}`} />
-              ATBNTY
+              Year
             </span>
             <span
               className={`px-2 py-0.5 rounded-full text-xs font-black font-mono ${
@@ -1233,33 +1261,6 @@ export function StaffAttendanceReportsTab({
           </div>
           <p className={`mt-1.5 text-[11px] ${activeQueue === 'atbnty' ? 'text-purple-100' : 'text-stone-500'}`}>
             366+d · 365d Cold snooze
-          </p>
-        </button>
-
-        <button
-          type="button"
-          onClick={() => setActiveQueue('snoozed_nope')}
-          className={`p-3.5 rounded-2xl border text-left transition-all cursor-pointer col-span-2 sm:col-span-1 ${
-            activeQueue === 'snoozed_nope'
-              ? 'bg-stone-800 text-white border-stone-800 shadow-md ring-2 ring-stone-300'
-              : 'bg-white hover:bg-stone-50 text-stone-800 border-stone-200'
-          }`}
-        >
-          <div className="flex items-center justify-between gap-2">
-            <span className="text-xs font-bold flex items-center gap-1.5">
-              <Snowflake className={`w-4 h-4 ${activeQueue === 'snoozed_nope' ? 'text-sky-300' : 'text-sky-600'}`} />
-              Snoozed / Nope
-            </span>
-            <span
-              className={`px-2 py-0.5 rounded-full text-xs font-black font-mono ${
-                activeQueue === 'snoozed_nope' ? 'bg-white/20 text-white' : 'bg-stone-100 text-stone-700'
-              }`}
-            >
-              {queueCounts.snoozed + queueCounts.nope}
-            </span>
-          </div>
-          <p className={`mt-1.5 text-[11px] ${activeQueue === 'snoozed_nope' ? 'text-stone-300' : 'text-stone-500'}`}>
-            {queueCounts.snoozed} Cold · {queueCounts.nope} Nope
           </p>
         </button>
       </div>
@@ -1391,10 +1392,11 @@ export function StaffAttendanceReportsTab({
                 >
                   <option value="all">Status: All Accounts</option>
                   <option value="hot">🔥 Hot Leads</option>
-                  <option value="active_checked_in">✅ Active (Checked In)</option>
-                  <option value="lmbnt">📅 LMBNT (31–60d)</option>
-                  <option value="lqbnt">📆 LQBNT (91–180d)</option>
-                  <option value="atbnty">🕰️ ATBNTY (366+d)</option>
+                  <option value="new">✨ New (First Visit ≤30d)</option>
+                  <option value="active_checked_in">✅ Active (Returning)</option>
+                  <option value="lmbnt">📅 Month (31–60d)</option>
+                  <option value="lqbnt">📆 Quarter (91–180d)</option>
+                  <option value="atbnty">🕰️ Year (366+d)</option>
                   <option value="snoozed">❄️ Cold / Snoozed</option>
                   <option value="nope">🚫 Nope</option>
                   <option value="never_checked_in">Never Checked In</option>
@@ -1412,31 +1414,6 @@ export function StaffAttendanceReportsTab({
                   <option value="recent_activity">Sort: Recent Activity</option>
                 </select>
               </>
-            )}
-
-            {!isContactsMode && activeQueue === 'snoozed_nope' && (
-              <div className="inline-flex items-center p-1 rounded-xl bg-stone-100 border border-stone-200">
-                {(
-                  [
-                    { id: 'all', label: 'All' },
-                    { id: 'snoozed', label: '❄️ Cold Only' },
-                    { id: 'nope', label: '🚫 Nope Only' },
-                  ] as const
-                ).map((sub) => (
-                  <button
-                    key={sub.id}
-                    type="button"
-                    onClick={() => setSnoozedSubFilter(sub.id)}
-                    className={`px-2.5 py-1.5 rounded-lg text-xs font-bold transition-all cursor-pointer ${
-                      snoozedSubFilter === sub.id
-                        ? 'bg-white text-stone-900 shadow-xs'
-                        : 'text-stone-600 hover:text-stone-900'
-                    }`}
-                  >
-                    {sub.label}
-                  </button>
-                ))}
-              </div>
             )}
           </div>
 
@@ -1619,6 +1596,8 @@ export function StaffAttendanceReportsTab({
                           className={`px-2 py-0.5 rounded-full text-[10px] font-bold border ${
                             p.bucket === 'hot'
                               ? 'bg-rose-50 text-rose-700 border-rose-200'
+                              : p.bucket === 'new'
+                              ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
                               : p.bucket === 'lmbnt'
                               ? 'bg-indigo-50 text-indigo-700 border-indigo-200'
                               : p.bucket === 'lqbnt'
@@ -1636,12 +1615,14 @@ export function StaffAttendanceReportsTab({
                         >
                           {p.bucket === 'hot'
                             ? '🔥 Hot Lead'
+                            : p.bucket === 'new'
+                            ? '✨ New'
                             : p.bucket === 'lmbnt'
-                            ? '📅 LMBNT'
+                            ? '📅 Month'
                             : p.bucket === 'lqbnt'
-                            ? '📆 LQBNT'
+                            ? '📆 Quarter'
                             : p.bucket === 'atbnty'
-                            ? '🕰️ ATBNTY'
+                            ? '🕰️ Year'
                             : p.bucket === 'snoozed'
                             ? '❄️ Snoozed'
                             : p.bucket === 'nope'
@@ -1649,6 +1630,18 @@ export function StaffAttendanceReportsTab({
                             : p.totalCheckIns > 0
                             ? '✅ Active'
                             : 'No Check-Ins'}
+                        </span>
+                      )}
+
+                      {/* New Participant First Visit Callout */}
+                      {!isContactsMode && p.bucket === 'new' && p.firstCheckInDateFormatted && (
+                        <span className="px-2.5 py-0.5 rounded-full bg-emerald-100 text-emerald-800 border border-emerald-200 text-[11px] font-bold inline-flex items-center gap-1">
+                          ✨ First visit: {p.firstCheckInDateFormatted}
+                          {p.daysSinceFirstCheckIn !== null && p.daysSinceFirstCheckIn !== undefined
+                            ? p.daysSinceFirstCheckIn === 0
+                              ? ' (Today)'
+                              : ` (${p.daysSinceFirstCheckIn}d ago)`
+                            : ''}
                         </span>
                       )}
 

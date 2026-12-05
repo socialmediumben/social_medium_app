@@ -495,6 +495,7 @@ export type LeadStatus = '' | 'Hot' | 'Cold';
 
 export type RetentionReportBucket =
   | 'hot'
+  | 'new'
   | 'lmbnt'
   | 'lqbnt'
   | 'atbnty'
@@ -561,6 +562,9 @@ export interface RetentionParticipant {
   specialInterests: string[];
   interests: string[];
   totalCheckIns: number;
+  firstCheckInDate?: string | null;
+  firstCheckInDateFormatted?: string;
+  daysSinceFirstCheckIn?: number | null;
   lastCheckInDate: string | null;
   lastCheckInDateFormatted: string;
   lastCheckInSubject: string;
@@ -595,6 +599,7 @@ export interface RetentionReportsSummary {
   actionableTotal: number;
   counts: {
     hot: number;
+    new?: number;
     lmbnt: number;
     lqbnt: number;
     atbnty: number;

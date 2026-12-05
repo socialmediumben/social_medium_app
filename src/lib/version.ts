@@ -1,4 +1,4 @@
-export const APP_VERSION = '5.1.0';
+export const APP_VERSION = '5.2.0';
 
 export interface ChangelogRelease {
   version: string;
@@ -8,6 +8,16 @@ export interface ChangelogRelease {
 }
 
 export const CHANGELOG: ChangelogRelease[] = [
+  {
+    version: '5.2.0',
+    date: '2026-12-05',
+    title: 'Retention Reports: New Participants Queue & Streamlined "Month / Quarter / Year" Labels',
+    changes: [
+      'New "New" Participants Queue: Replaced the Snoozed/Nope tab in Retention Reports with a dedicated "✨ New" queue showing everyone who checked into the makerspace for the very first time in the last 30 days (with a "First visit" badge and a new Welcome New Maker mail-merge template).',
+      'Cleaner Queue Names: Renamed the rolling check-in queues from LMBNT / LQBNT / ATBNTY to simply "Month" (31–60d), "Quarter" (91–180d), and "Year" (366+d) across Retention Reports, Contacts status filters, templates, and Neon One activity logs.',
+      'Snoozed & Nope Audit Preserved in Contacts: Snoozed (Cold) and Nope accounts remain fully searchable, filterable, and un-snoozable/restorable anytime in the Contacts tab (/staff?tab=contacts).',
+    ],
+  },
   {
     version: '5.1.0',
     date: '2026-12-05',
