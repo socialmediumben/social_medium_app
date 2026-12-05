@@ -42,6 +42,7 @@ import {
   ChevronRight,
   Contact,
   ShieldAlert,
+  Star,
 } from 'lucide-react';
 import {
   MemberProfile,
@@ -52,6 +53,7 @@ import {
   RetentionReportsSummary,
   RetentionUpdateInput,
   RetentionMessageTemplate,
+  SpecialInterestOption,
 } from '@/lib/types';
 import {
   fetchRetentionReports,
@@ -60,6 +62,7 @@ import {
   fetchStaffRetentionTemplates,
   saveStaffRetentionTemplates,
   resetStaffRetentionTemplates,
+  addSpecialInterestOption,
 } from '@/lib/neon';
 
 type QueueTab = 'hot' | 'lmbnt' | 'lqbnt' | 'atbnty' | 'snoozed_nope';
@@ -177,8 +180,12 @@ function fillTemplate(
     ? p.lastCheckInSubject.replace(/\s*check-in$/i, '').trim() || 'the makerspace'
     : 'the makerspace';
   const lastDate = p.lastCheckInDateFormatted || 'your last visit';
+  const combinedInterests =
+    p.specialInterests && p.specialInterests.length > 0
+      ? p.specialInterests
+      : p.interests || [];
   const interests =
-    p.interests && p.interests.length > 0 ? p.interests.slice(0, 3).join(', ') : 'making cool stuff';
+    combinedInterests.length > 0 ? combinedInterests.slice(0, 3).join(', ') : 'making cool stuff';
 
   return templateBody
     .replace(/\{FirstName\}/g, firstName)
@@ -254,12 +261,24 @@ export function StaffAttendanceReportsTab({
     isContactsMode ? 'all' : 'exclude_minors'
   );
   const [funnelFilter, setFunnelFilter] = useState<FunnelFilter>('All');
+  const [specialInterestFilter, setSpecialInterestFilter] = useState<string>('All');
   const [snoozedSubFilter, setSnoozedSubFilter] = useState<SnoozedSubFilter>('all');
   const [contactsStatusFilter, setContactsStatusFilter] = useState<ContactsStatusFilter>('all');
   const [contactsSort, setContactsSort] = useState<ContactsSortKey>('name');
   const [currentPage, setCurrentPage] = useState<number>(1);
   const [searchQuery, setSearchQuery] = useState<string>('');
   const [minorOutreachConfirmed, setMinorOutreachConfirmed] = useState<boolean>(false);
+
+  // Live Neon Special Interests options (Field 132) & Mandatory Picker Modal
+  const [specialInterestOptions, setSpecialInterestOptions] = useState<SpecialInterestOption[]>([]);
+  const [specialInterestsModal, setSpecialInterestsModal] = useState<{
+    participant: RetentionParticipant;
+    settingFunnelStage: boolean;
+  } | null>(null);
+  const [selectedSpecialInterests, setSelectedSpecialInterests] = useState<string[]>([]);
+  const [newSpecialInterestInput, setNewSpecialInterestInput] = useState<string>('');
+  const [isAddingSpecialInterest, setIsAddingSpecialInterest] = useState<boolean>(false);
+  const [isSavingSpecialInterests, setIsSavingSpecialInterests] = useState<boolean>(false);
 
   // Row Interaction State
   const [expandedRows, setExpandedRows] = useState<Record<string, boolean>>({});
@@ -387,6 +406,9 @@ export function StaffAttendanceReportsTab({
       setGeneratedAt(res.generatedAt || null);
       setIsCached(Boolean(res.cached));
       setMissingFields(res.missingFields || []);
+      if (Array.isArray(res.fieldMeta?.specialInterests?.options)) {
+        setSpecialInterestOptions(res.fieldMeta.specialInterests.options);
+      }
 
       // On initial load in Retention mode, if Hot Leads has 0 people but LMBNT has people, default smoothly to LMBNT
       if (
@@ -427,7 +449,7 @@ export function StaffAttendanceReportsTab({
   // Reset pagination whenever filters/search/sort change
   useEffect(() => {
     setCurrentPage(1);
-  }, [verifiedFilter, minorFilter, funnelFilter, contactsStatusFilter, contactsSort, searchQuery, activeQueue]);
+  }, [verifiedFilter, minorFilter, funnelFilter, specialInterestFilter, contactsStatusFilter, contactsSort, searchQuery, activeQueue]);
 
   // Helper to apply an updated participant from server response into local state
   const applyServerUpdate = useCallback(
@@ -482,6 +504,102 @@ export function StaffAttendanceReportsTab({
       return true;
     } finally {
       setSavingAccountIds((prev) => ({ ...prev, [id]: false }));
+    }
+  };
+
+  // Enforces mandatory Special Interest selection whenever setting Funnel Stage = "Special Interests"
+  const handleFunnelStageSelect = (participant: RetentionParticipant, nextStage: FunnelStage) => {
+    if (nextStage === 'Special Interests') {
+      setSpecialInterestsModal({ participant, settingFunnelStage: true });
+      setSelectedSpecialInterests([...(participant.specialInterests || [])]);
+      setNewSpecialInterestInput('');
+      return;
+    }
+    const isMarkingNope = nextStage === 'Nope';
+    handleQuickUpdate(
+      participant,
+      {
+        funnelStage: nextStage,
+        logOutreach: isMarkingNope,
+        outcomeLabel: isMarkingNope ? 'Marked Nope' : undefined,
+        outreachChannel: isMarkingNope ? 'other' : undefined,
+      },
+      isMarkingNope
+        ? `🚫 Marked ${participant.name} as Nope & logged activity in Neon One.`
+        : nextStage
+        ? `${participant.name} moved to Funnel Stage "${nextStage}".`
+        : `Cleared Funnel Stage for ${participant.name}.`
+    );
+  };
+
+  const openSpecialInterestsEditor = (participant: RetentionParticipant, settingFunnelStage = false) => {
+    setSpecialInterestsModal({ participant, settingFunnelStage });
+    setSelectedSpecialInterests([...(participant.specialInterests || [])]);
+    setNewSpecialInterestInput('');
+  };
+
+  const handleAddNewSpecialInterestOption = async () => {
+    const clean = newSpecialInterestInput.trim();
+    if (!clean) return;
+    setIsAddingSpecialInterest(true);
+    try {
+      const res = await addSpecialInterestOption(clean);
+      if (!res.success) {
+        showToast('error', res.error || 'Could not add new Special Interest in Neon One.');
+        return;
+      }
+      if (res.options && res.options.length > 0) {
+        setSpecialInterestOptions(res.options);
+      } else if (res.option?.name) {
+        setSpecialInterestOptions((prev) =>
+          prev.some((o) => o.name.toLowerCase() === res.option!.name.toLowerCase())
+            ? prev
+            : [...prev, res.option!]
+        );
+      }
+      const addedName = res.option?.name || clean;
+      setSelectedSpecialInterests((prev) =>
+        prev.some((s) => s.toLowerCase() === addedName.toLowerCase()) ? prev : [...prev, addedName]
+      );
+      setNewSpecialInterestInput('');
+      showToast(
+        'success',
+        res.alreadyExists
+          ? `"${addedName}" is already in Neon One — selected it for you.`
+          : `Added "${addedName}" to Neon One Special Interests & selected it!`
+      );
+    } finally {
+      setIsAddingSpecialInterest(false);
+    }
+  };
+
+  const handleSaveSpecialInterestsModal = async () => {
+    if (!specialInterestsModal) return;
+    const { participant, settingFunnelStage } = specialInterestsModal;
+    const requireAtLeastOne = settingFunnelStage || participant.funnelStage === 'Special Interests';
+
+    if (requireAtLeastOne && selectedSpecialInterests.length === 0) {
+      showToast('error', 'Please pick at least one Special Interest before saving.');
+      return;
+    }
+
+    setIsSavingSpecialInterests(true);
+    try {
+      const ok = await handleQuickUpdate(
+        participant,
+        {
+          ...(settingFunnelStage ? { funnelStage: 'Special Interests' as FunnelStage } : {}),
+          specialInterests: selectedSpecialInterests,
+        },
+        settingFunnelStage
+          ? `⭐ Moved ${participant.name} to Special Interests (${selectedSpecialInterests.join(', ')}).`
+          : `⭐ Updated Special Interests for ${participant.name}.`
+      );
+      if (ok) {
+        setSpecialInterestsModal(null);
+      }
+    } finally {
+      setIsSavingSpecialInterests(false);
     }
   };
 
@@ -768,6 +886,17 @@ export function StaffAttendanceReportsTab({
         if (funnelFilter === 'Untagged' && p.funnelStage !== '') return false;
         if (funnelFilter !== 'Untagged' && p.funnelStage !== funnelFilter) return false;
       }
+      if (funnelFilter === 'Special Interests' && specialInterestFilter !== 'All') {
+        if (specialInterestFilter === 'None') {
+          if ((p.specialInterests || []).length > 0) return false;
+        } else if (
+          !(p.specialInterests || []).some(
+            (s) => s.toLowerCase() === specialInterestFilter.toLowerCase()
+          )
+        ) {
+          return false;
+        }
+      }
       if (q) {
         const haystack = [
           p.name,
@@ -782,6 +911,7 @@ export function StaffAttendanceReportsTab({
           p.pinnedNote,
           p.funnelStage,
           p.accountId,
+          ...(p.specialInterests || []),
           ...(p.interests || []),
         ]
           .join(' ')
@@ -807,7 +937,7 @@ export function StaffAttendanceReportsTab({
       }
       return a.name.localeCompare(b.name);
     });
-  }, [queueParticipants, verifiedFilter, funnelFilter, searchQuery, isContactsMode, contactsSort]);
+  }, [queueParticipants, verifiedFilter, funnelFilter, specialInterestFilter, searchQuery, isContactsMode, contactsSort]);
 
   const totalPages = isContactsMode
     ? Math.max(1, Math.ceil(filteredParticipants.length / CONTACTS_PAGE_SIZE))
@@ -1216,7 +1346,13 @@ export function StaffAttendanceReportsTab({
             <select
               aria-label="Filter by Funnel Stage"
               value={funnelFilter}
-              onChange={(e) => setFunnelFilter(e.target.value as FunnelFilter)}
+              onChange={(e) => {
+                const next = e.target.value as FunnelFilter;
+                setFunnelFilter(next);
+                if (next !== 'Special Interests') {
+                  setSpecialInterestFilter('All');
+                }
+              }}
               className="px-3 py-2 rounded-xl border border-stone-200 bg-white text-xs font-semibold text-stone-700 focus:outline-none focus:ring-2 focus:ring-indigo-500/30 cursor-pointer"
             >
               <option value="All">Funnel: All Stages</option>
@@ -1227,6 +1363,23 @@ export function StaffAttendanceReportsTab({
               <option value="Leader">Funnel: Leader</option>
               {isContactsMode && <option value="Nope">Funnel: Nope</option>}
             </select>
+
+            {funnelFilter === 'Special Interests' && (
+              <select
+                aria-label="Filter by Special Interest"
+                value={specialInterestFilter}
+                onChange={(e) => setSpecialInterestFilter(e.target.value)}
+                className="px-3 py-2 rounded-xl border border-amber-300 bg-amber-50 text-xs font-bold text-amber-900 focus:outline-none focus:ring-2 focus:ring-amber-500/30 cursor-pointer"
+              >
+                <option value="All">⭐ Any Special Interest</option>
+                {specialInterestOptions.map((opt) => (
+                  <option key={opt.id || opt.name} value={opt.name}>
+                    ⭐ {opt.name}
+                  </option>
+                ))}
+                <option value="None">Missing Interest</option>
+              </select>
+            )}
 
             {isContactsMode && (
               <>
@@ -1575,6 +1728,42 @@ export function StaffAttendanceReportsTab({
                       )}
                     </div>
 
+                    {/* Special Interests Pills (if Funnel Stage = Special Interests or any Special Interests tagged) */}
+                    {(p.funnelStage === 'Special Interests' || (p.specialInterests && p.specialInterests.length > 0)) && (
+                      <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
+                        {p.specialInterests && p.specialInterests.length > 0 ? (
+                          <>
+                            {p.specialInterests.map((si) => (
+                              <span
+                                key={si}
+                                className="px-2 py-0.5 rounded-full bg-amber-100 text-amber-900 border border-amber-200 text-[10px] font-bold inline-flex items-center gap-1"
+                              >
+                                <Star className="w-2.5 h-2.5 fill-amber-500 text-amber-600" />
+                                {si}
+                              </span>
+                            ))}
+                            <button
+                              type="button"
+                              onClick={() => openSpecialInterestsEditor(p, false)}
+                              title="Edit Special Interests"
+                              className="px-1.5 py-0.5 rounded-full bg-amber-50 hover:bg-amber-100 text-amber-700 border border-amber-200 text-[10px] font-bold inline-flex items-center gap-0.5 cursor-pointer"
+                            >
+                              <Pencil className="w-2.5 h-2.5" />
+                            </button>
+                          </>
+                        ) : (
+                          <button
+                            type="button"
+                            onClick={() => openSpecialInterestsEditor(p, true)}
+                            className="px-2 py-0.5 rounded-full bg-amber-50 hover:bg-amber-100 text-amber-800 border border-dashed border-amber-400 text-[10px] font-bold inline-flex items-center gap-1 cursor-pointer"
+                          >
+                            <Star className="w-2.5 h-2.5 text-amber-600" />
+                            <span>Pick Special Interest (Required)</span>
+                          </button>
+                        )}
+                      </div>
+                    )}
+
                     {/* Inline Staff Note Snippet if present */}
                     {(p.staffNotes || p.pinnedNote) && (
                       <p className="text-[11px] text-stone-600 line-clamp-1 flex items-center gap-1.5 pt-0.5">
@@ -1658,29 +1847,12 @@ export function StaffAttendanceReportsTab({
                       <span>{p.verified}</span>
                     </button>
 
-                    {/* Inline Funnel Stage Dropdown (Selecting Nope also logs a Neon Activity!) */}
+                    {/* Inline Funnel Stage Dropdown (Special Interests requires picking an interest; Nope logs Activity!) */}
                     <select
                       aria-label={`Funnel Stage for ${p.name}`}
                       disabled={isSaving}
                       value={p.funnelStage}
-                      onChange={(e) => {
-                        const nextStage = e.target.value as FunnelStage;
-                        const isMarkingNope = nextStage === 'Nope';
-                        handleQuickUpdate(
-                          p,
-                          {
-                            funnelStage: nextStage,
-                            logOutreach: isMarkingNope,
-                            outcomeLabel: isMarkingNope ? 'Marked Nope' : undefined,
-                            outreachChannel: isMarkingNope ? 'other' : undefined,
-                          },
-                          isMarkingNope
-                            ? `🚫 Marked ${p.name} as Nope & logged activity in Neon One.`
-                            : nextStage
-                            ? `${p.name} moved to Funnel Stage "${nextStage}".`
-                            : `Cleared Funnel Stage for ${p.name}.`
-                        );
-                      }}
+                      onChange={(e) => handleFunnelStageSelect(p, e.target.value as FunnelStage)}
                       className={`px-2.5 py-1.5 rounded-xl text-xs font-bold border cursor-pointer focus:outline-none focus:ring-2 focus:ring-indigo-500/30 disabled:opacity-50 ${funnelBadgeClasses(
                         p.funnelStage
                       )}`}
@@ -2038,6 +2210,162 @@ export function StaffAttendanceReportsTab({
               </div>
             </div>
           )}
+        </div>
+      )}
+
+      {/* Mandatory Special Interests Picker Modal (with live Add-to-Neon option!) */}
+      {specialInterestsModal && (
+        <div className="fixed inset-0 z-[60] bg-stone-950/60 backdrop-blur-xs flex items-center justify-center p-4">
+          <div className="w-full max-w-lg rounded-2xl bg-white border border-stone-200 shadow-2xl overflow-hidden flex flex-col max-h-[90vh]">
+            <div className="p-5 bg-stone-900 text-white flex items-start justify-between gap-3">
+              <div className="flex items-center gap-2.5">
+                <span className="w-9 h-9 rounded-xl bg-amber-400/20 text-amber-300 border border-amber-300/30 flex items-center justify-center shrink-0">
+                  <Star className="w-5 h-5" />
+                </span>
+                <div>
+                  <h3 className="font-fredoka font-bold text-lg">
+                    Select Special Interests
+                  </h3>
+                  <p className="text-xs text-stone-300">
+                    {specialInterestsModal.participant.name}
+                    {specialInterestsModal.settingFunnelStage
+                      ? ' · Required when setting Funnel Stage to Special Interests'
+                      : ' · Synced with Neon One Field "Special Interests"'}
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setSpecialInterestsModal(null)}
+                className="p-1.5 rounded-lg bg-white/10 hover:bg-white/20 text-white cursor-pointer"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            <div className="p-5 space-y-4 overflow-y-auto">
+              {/* Selectable Checkboxes from live Neon One options */}
+              <div className="space-y-2">
+                <div className="flex items-center justify-between">
+                  <label className="text-xs font-extrabold uppercase tracking-wider text-stone-700">
+                    Choose 1 or more Special Interests
+                  </label>
+                  <span className="text-[11px] font-mono text-stone-500">
+                    {selectedSpecialInterests.length} selected
+                  </span>
+                </div>
+
+                {specialInterestOptions.length === 0 ? (
+                  <p className="text-xs text-stone-500 italic p-3 rounded-xl bg-stone-50 border border-stone-200">
+                    No options loaded yet — add a new Special Interest below or click Refresh from Neon.
+                  </p>
+                ) : (
+                  <div className="flex flex-wrap gap-2">
+                    {specialInterestOptions.map((opt) => {
+                      const isChecked = selectedSpecialInterests.some(
+                        (s) => s.toLowerCase() === opt.name.toLowerCase()
+                      );
+                      return (
+                        <button
+                          key={opt.id || opt.name}
+                          type="button"
+                          onClick={() => {
+                            setSelectedSpecialInterests((prev) =>
+                              isChecked
+                                ? prev.filter((s) => s.toLowerCase() !== opt.name.toLowerCase())
+                                : [...prev, opt.name]
+                            );
+                          }}
+                          className={`px-3 py-2 rounded-xl text-xs font-bold border transition-all cursor-pointer inline-flex items-center gap-1.5 ${
+                            isChecked
+                              ? 'bg-amber-500 text-stone-950 border-amber-600 shadow-xs'
+                              : 'bg-stone-50 hover:bg-amber-50 text-stone-700 border-stone-200 hover:border-amber-300'
+                          }`}
+                        >
+                          {isChecked ? (
+                            <Check className="w-3.5 h-3.5 stroke-[3]" />
+                          ) : (
+                            <Plus className="w-3.5 h-3.5 text-stone-400" />
+                          )}
+                          <span>{opt.name}</span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
+
+              {/* Add New Special Interest directly to Neon One */}
+              <div className="pt-3 border-t border-stone-200 space-y-2">
+                <label className="text-xs font-bold text-stone-700 block">
+                  Don&apos;t see it? Add a new Special Interest directly to Neon One:
+                </label>
+                <div className="flex items-center gap-2">
+                  <input
+                    type="text"
+                    value={newSpecialInterestInput}
+                    onChange={(e) => setNewSpecialInterestInput(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter') {
+                        e.preventDefault();
+                        handleAddNewSpecialInterestOption();
+                      }
+                    }}
+                    placeholder="e.g. 3D Printing, Woodworking, Puppetry..."
+                    className="flex-1 px-3 py-2 rounded-xl border border-stone-300 text-xs sm:text-sm text-stone-800 focus:outline-none focus:ring-2 focus:ring-amber-500/30"
+                  />
+                  <button
+                    type="button"
+                    disabled={isAddingSpecialInterest || !newSpecialInterestInput.trim()}
+                    onClick={handleAddNewSpecialInterestOption}
+                    className="px-3.5 py-2 rounded-xl bg-stone-900 hover:bg-stone-800 text-white text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-40 shrink-0"
+                  >
+                    <Plus className="w-3.5 h-3.5" />
+                    <span>{isAddingSpecialInterest ? 'Adding...' : 'Add to Neon'}</span>
+                  </button>
+                </div>
+              </div>
+
+              {(specialInterestsModal.settingFunnelStage ||
+                specialInterestsModal.participant.funnelStage === 'Special Interests') &&
+                selectedSpecialInterests.length === 0 && (
+                  <div className="px-3 py-2 rounded-xl bg-amber-50 border border-amber-200 text-xs text-amber-900 font-semibold flex items-center gap-2">
+                    <AlertTriangle className="w-4 h-4 text-amber-600 shrink-0" />
+                    <span>Required: select at least 1 Special Interest to save.</span>
+                  </div>
+                )}
+            </div>
+
+            <div className="p-4 border-t border-stone-200 bg-stone-50 flex items-center justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setSpecialInterestsModal(null)}
+                className="px-3.5 py-2 rounded-xl bg-stone-200 hover:bg-stone-300 text-stone-700 text-xs font-bold cursor-pointer"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                disabled={
+                  isSavingSpecialInterests ||
+                  ((specialInterestsModal.settingFunnelStage ||
+                    specialInterestsModal.participant.funnelStage === 'Special Interests') &&
+                    selectedSpecialInterests.length === 0)
+                }
+                onClick={handleSaveSpecialInterestsModal}
+                className="px-4 py-2 rounded-xl bg-amber-500 hover:bg-amber-600 text-stone-950 text-xs font-black inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-40 shadow-xs"
+              >
+                <Save className="w-3.5 h-3.5" />
+                <span>
+                  {isSavingSpecialInterests
+                    ? 'Saving...'
+                    : specialInterestsModal.settingFunnelStage
+                    ? 'Save Stage & Special Interests'
+                    : 'Save Special Interests'}
+                </span>
+              </button>
+            </div>
+          </div>
         </div>
       )}
 
@@ -2464,24 +2792,9 @@ export function StaffAttendanceReportsTab({
                   <select
                     aria-label="Participant Funnel Stage"
                     value={drawerParticipant.funnelStage}
-                    onChange={(e) => {
-                      const nextStage = e.target.value as FunnelStage;
-                      const isNope = nextStage === 'Nope';
-                      handleQuickUpdate(
-                        drawerParticipant,
-                        {
-                          funnelStage: nextStage,
-                          logOutreach: isNope,
-                          outcomeLabel: isNope ? 'Marked Nope' : undefined,
-                          outreachChannel: isNope ? 'other' : undefined,
-                        },
-                        isNope
-                          ? `🚫 Marked ${drawerParticipant.name} as Nope & logged activity.`
-                          : nextStage
-                          ? `${drawerParticipant.name} moved to "${nextStage}".`
-                          : `Cleared Funnel Stage for ${drawerParticipant.name}.`
-                      );
-                    }}
+                    onChange={(e) =>
+                      handleFunnelStageSelect(drawerParticipant, e.target.value as FunnelStage)
+                    }
                     className={`px-2.5 py-1.5 rounded-xl text-xs font-bold border cursor-pointer ${funnelBadgeClasses(
                       drawerParticipant.funnelStage
                     )}`}
@@ -2544,6 +2857,39 @@ export function StaffAttendanceReportsTab({
                   </button>
                 )}
               </div>
+
+              {/* Special Interests Summary inside Drawer */}
+              {(drawerParticipant.funnelStage === 'Special Interests' ||
+                (drawerParticipant.specialInterests && drawerParticipant.specialInterests.length > 0)) && (
+                <div className="p-3 rounded-2xl bg-amber-50/70 border border-amber-200 flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <span className="text-[11px] font-extrabold uppercase tracking-wider text-amber-900 mr-1 inline-flex items-center gap-1">
+                      <Star className="w-3.5 h-3.5 fill-amber-500 text-amber-600" />
+                      Special Interests:
+                    </span>
+                    {drawerParticipant.specialInterests && drawerParticipant.specialInterests.length > 0 ? (
+                      drawerParticipant.specialInterests.map((si) => (
+                        <span
+                          key={si}
+                          className="px-2 py-0.5 rounded-full bg-white border border-amber-300 text-amber-900 text-xs font-bold"
+                        >
+                          {si}
+                        </span>
+                      ))
+                    ) : (
+                      <span className="text-xs text-amber-800 italic">None selected yet (required)</span>
+                    )}
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => openSpecialInterestsEditor(drawerParticipant, false)}
+                    className="px-2.5 py-1 rounded-lg bg-amber-600 hover:bg-amber-700 text-white text-[11px] font-bold inline-flex items-center gap-1 cursor-pointer"
+                  >
+                    <Pencil className="w-3 h-3" />
+                    <span>Edit</span>
+                  </button>
+                </div>
+              )}
 
               {/* Staff Notes Card inside Drawer */}
               <div className="p-3.5 rounded-2xl bg-amber-50/50 border border-amber-200/80 space-y-2">

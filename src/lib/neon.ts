@@ -25,6 +25,7 @@ import {
   RetentionUpdateInput,
   RetentionUpdateResponse,
   RetentionMessageTemplate,
+  SpecialInterestOption,
 } from './types';
 import { calculateLevelFromXp } from './gamification';
 import { isSandboxAccount, INITIAL_SANDBOX_MEMBER } from './sandbox';
@@ -227,6 +228,7 @@ export async function fetchMemberProfileByAccountId(
     let parsedPhotoAlbumUrl: string | undefined = undefined;
     let parsedStaffNotes: string | undefined = undefined;
     let parsedMinor: MinorStatus | undefined = undefined;
+    let parsedSpecialInterests: string[] = [];
 
     const customFields: any[] = ind.accountCustomFields || [];
     for (const field of customFields) {
@@ -494,6 +496,19 @@ export async function fetchMemberProfileByAccountId(
         else if (lower === 'no') parsedMinor = 'No';
         else if (lower === 'unknown') parsedMinor = 'Unknown';
       }
+
+      if (fieldId === '132' || fieldName === 'special interests') {
+        if (Array.isArray(field.optionValues)) {
+          parsedSpecialInterests = field.optionValues
+            .map((opt: any) => String(opt.name || opt).trim())
+            .filter(Boolean);
+        } else if (rawVal) {
+          parsedSpecialInterests = rawVal
+            .split(/[|;,]+/)
+            .map((s) => s.trim())
+            .filter(Boolean);
+        }
+      }
     }
 
     // Determine if constituent is a Neon One System User (Staff access)
@@ -639,6 +654,7 @@ export async function fetchMemberProfileByAccountId(
       photoAlbumUrl: parsedPhotoAlbumUrl,
       staffNotes: parsedStaffNotes,
       minor: parsedMinor,
+      specialInterests: parsedSpecialInterests.length > 0 ? parsedSpecialInterests : undefined,
     };
 
     // Auto-sync Giving Tuesday donations for 1:1 Buddy Bucks in the background
@@ -4324,6 +4340,55 @@ export async function updateRetentionParticipant(
     return {
       success: false,
       error: err?.message || 'Network error saving retention update.',
+    };
+  }
+}
+
+/**
+ * Adds a new selectable option directly to Neon One's "Special Interests" Account Custom Field (Field 132)
+ * and returns the updated live options list.
+ */
+export async function addSpecialInterestOption(
+  name: string
+): Promise<{
+  success: boolean;
+  option?: SpecialInterestOption;
+  options?: SpecialInterestOption[];
+  alreadyExists?: boolean;
+  error?: string;
+}> {
+  const cleanName = name.trim();
+  if (!cleanName) {
+    return { success: false, error: 'Please enter a Special Interest name.' };
+  }
+
+  try {
+    const res = await fetch(`${NEON_PROXY_URL}/api/retention-reports/special-interests/options`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({ name: cleanName }),
+    });
+
+    const data = await res.json().catch(() => null);
+    if (!res.ok || !data?.success) {
+      return {
+        success: false,
+        error: data?.error || `Failed to add Special Interest option (HTTP ${res.status}).`,
+      };
+    }
+
+    return {
+      success: true,
+      option: data.option,
+      options: Array.isArray(data.options) ? data.options : undefined,
+      alreadyExists: Boolean(data.alreadyExists),
+    };
+  } catch (err: any) {
+    return {
+      success: false,
+      error: err?.message || 'Network error adding Special Interest option to Neon One.',
     };
   }
 }

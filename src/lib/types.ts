@@ -41,6 +41,7 @@ export interface MemberProfile {
   photoAlbumUrl?: string;
   staffNotes?: string;
   minor?: MinorStatus;
+  specialInterests?: string[];
 }
 
 export interface VolunteerSession {
@@ -477,6 +478,11 @@ export type VerifiedStatus = 'Known' | 'Unknown';
 
 export type MinorStatus = '' | 'Yes' | 'No' | 'Unknown';
 
+export interface SpecialInterestOption {
+  id: string;
+  name: string;
+}
+
 export type FunnelStage =
   | ''
   | 'Nope'
@@ -552,6 +558,7 @@ export interface RetentionParticipant {
   pinnedNote: string;
   minor: MinorStatus;
   isMinor: boolean;
+  specialInterests: string[];
   interests: string[];
   totalCheckIns: number;
   lastCheckInDate: string | null;
@@ -624,6 +631,7 @@ export interface RetentionUpdateInput {
   photoAlbumUrl?: string;
   staffNotes?: string;
   minor?: MinorStatus;
+  specialInterests?: string[];
   logOutreach?: boolean;
   outreachChannel?: 'text' | 'call' | 'email' | 'in_person' | 'other';
   outreachNote?: string;

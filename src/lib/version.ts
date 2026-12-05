@@ -1,4 +1,4 @@
-export const APP_VERSION = '5.0.0';
+export const APP_VERSION = '5.1.0';
 
 export interface ChangelogRelease {
   version: string;
@@ -8,6 +8,16 @@ export interface ChangelogRelease {
 }
 
 export const CHANGELOG: ChangelogRelease[] = [
+  {
+    version: '5.1.0',
+    date: '2026-12-05',
+    title: 'Mandatory Special Interests Picker & Live Neon One Option Creator',
+    changes: [
+      'Mandatory Special Interests Selection (Neon Field 132): Setting a participant\'s Funnel Stage to "Special Interests" now opens a required multi-select picker so at least one Special Interest must be chosen before saving.',
+      'Live "Add to Neon" Option Creator: Staff can add brand-new Special Interests directly from the picker modal — automatically appending the new option to Neon One\'s "Special Interests" custom field (Field 132) via PUT /v2/customFields/{id} without leaving the app.',
+      'Special Interest Badges & Sub-Filtering: Displays clickable amber Special Interest pills on every row and in the Reach Out drawer, adds a Special Interest sub-filter when filtering by Funnel Stage = Special Interests, and feeds Special Interests into the {Interests} mail-merge tag.',
+    ],
+  },
   {
     version: '5.0.0',
     date: '2026-12-05',
