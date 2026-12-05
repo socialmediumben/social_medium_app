@@ -38,6 +38,9 @@ import {
   SlidersHorizontal,
   Save,
   Pin,
+  ChevronLeft,
+  ChevronRight,
+  Contact,
 } from 'lucide-react';
 import {
   MemberProfile,
@@ -59,9 +62,13 @@ import {
 
 type QueueTab = 'hot' | 'lmbnt' | 'lqbnt' | 'atbnty' | 'snoozed_nope';
 type VerifiedFilter = 'Known' | 'Unknown' | 'All';
-type FunnelFilter = 'All' | 'Untagged' | 'Special Interests' | 'Participant' | 'Active' | 'Leader';
+type FunnelFilter = 'All' | 'Untagged' | 'Special Interests' | 'Participant' | 'Active' | 'Leader' | 'Nope';
 type SnoozedSubFilter = 'all' | 'snoozed' | 'nope';
+type ContactsStatusFilter = 'all' | 'hot' | 'active_checked_in' | 'lmbnt' | 'lqbnt' | 'atbnty' | 'snoozed' | 'nope' | 'never_checked_in';
+type ContactsSortKey = 'name' | 'recent_checkin' | 'most_checkins' | 'recent_activity';
 type OutreachChannel = 'text' | 'call' | 'email' | 'in_person';
+
+const CONTACTS_PAGE_SIZE = 50;
 
 const DEFAULT_MESSAGE_TEMPLATES: RetentionMessageTemplate[] = [
   {
@@ -197,9 +204,15 @@ function funnelBadgeClasses(stage: FunnelStage): string {
 
 interface StaffAttendanceReportsTabProps {
   staffMember: MemberProfile | null | undefined;
+  viewMode?: 'retention' | 'contacts';
 }
 
-export function StaffAttendanceReportsTab({ staffMember }: StaffAttendanceReportsTabProps) {
+export function StaffAttendanceReportsTab({
+  staffMember,
+  viewMode = 'retention',
+}: StaffAttendanceReportsTabProps) {
+  const isContactsMode = viewMode === 'contacts';
+
   const [participants, setParticipants] = useState<RetentionParticipant[]>([]);
   const [summary, setSummary] = useState<RetentionReportsSummary | null>(null);
   const [generatedAt, setGeneratedAt] = useState<string | null>(null);
@@ -211,9 +224,14 @@ export function StaffAttendanceReportsTab({ staffMember }: StaffAttendanceReport
 
   // Queue & Filter State
   const [activeQueue, setActiveQueue] = useState<QueueTab>('hot');
-  const [verifiedFilter, setVerifiedFilter] = useState<VerifiedFilter>('Known');
+  const [verifiedFilter, setVerifiedFilter] = useState<VerifiedFilter>(
+    isContactsMode ? 'All' : 'Known'
+  );
   const [funnelFilter, setFunnelFilter] = useState<FunnelFilter>('All');
   const [snoozedSubFilter, setSnoozedSubFilter] = useState<SnoozedSubFilter>('all');
+  const [contactsStatusFilter, setContactsStatusFilter] = useState<ContactsStatusFilter>('all');
+  const [contactsSort, setContactsSort] = useState<ContactsSortKey>('name');
+  const [currentPage, setCurrentPage] = useState<number>(1);
   const [searchQuery, setSearchQuery] = useState<string>('');
 
   // Row Interaction State
@@ -328,9 +346,12 @@ export function StaffAttendanceReportsTab({ staffMember }: StaffAttendanceReport
     setLoadError(null);
 
     try {
-      const res = await fetchRetentionReports(forceRefresh);
+      const res = await fetchRetentionReports(forceRefresh, isContactsMode);
       if (!res.success) {
-        setLoadError(res.error || 'Failed to load retention reports.');
+        setLoadError(
+          res.error ||
+            (isContactsMode ? 'Failed to load contacts.' : 'Failed to load retention reports.')
+        );
         return;
       }
 
@@ -340,25 +361,46 @@ export function StaffAttendanceReportsTab({ staffMember }: StaffAttendanceReport
       setIsCached(Boolean(res.cached));
       setMissingFields(res.missingFields || []);
 
-      // On initial load, if Hot Leads has 0 people but LMBNT has people, default smoothly to LMBNT
-      if (!forceRefresh && res.summary && res.summary.counts.hot === 0 && res.summary.counts.lmbnt > 0) {
+      // On initial load in Retention mode, if Hot Leads has 0 people but LMBNT has people, default smoothly to LMBNT
+      if (
+        !isContactsMode &&
+        !forceRefresh &&
+        res.summary &&
+        res.summary.counts.hot === 0 &&
+        res.summary.counts.lmbnt > 0
+      ) {
         setActiveQueue((prev) => (prev === 'hot' ? 'lmbnt' : prev));
       }
 
       if (forceRefresh) {
-        showToast('success', 'Attendance reports refreshed live from Neon One.');
+        showToast(
+          'success',
+          isContactsMode
+            ? 'Contacts refreshed live from Neon One.'
+            : 'Retention reports refreshed live from Neon One.'
+        );
       }
     } catch (err: any) {
-      setLoadError(err?.message || 'Unexpected error loading attendance reports.');
+      setLoadError(
+        err?.message ||
+          (isContactsMode
+            ? 'Unexpected error loading contacts.'
+            : 'Unexpected error loading retention reports.')
+      );
     } finally {
       setIsLoading(false);
       setIsRefreshing(false);
     }
-  }, [showToast]);
+  }, [showToast, isContactsMode]);
 
   useEffect(() => {
     loadReports(false);
   }, [loadReports]);
+
+  // Reset pagination whenever filters/search/sort change
+  useEffect(() => {
+    setCurrentPage(1);
+  }, [verifiedFilter, funnelFilter, contactsStatusFilter, contactsSort, searchQuery, activeQueue]);
 
   // Helper to apply an updated participant from server response into local state
   const applyServerUpdate = useCallback(
@@ -372,7 +414,7 @@ export function StaffAttendanceReportsTab({ staffMember }: StaffAttendanceReport
       }
       if (updatedParticipant) {
         setParticipants((prev) => {
-          if (updatedParticipant.bucket === 'active') {
+          if (!isContactsMode && updatedParticipant.bucket === 'active') {
             return prev.filter((p) => p.accountId !== accountId);
           }
           const exists = prev.some((p) => p.accountId === accountId);
@@ -383,7 +425,7 @@ export function StaffAttendanceReportsTab({ staffMember }: StaffAttendanceReport
         });
       }
     },
-    []
+    [isContactsMode]
   );
 
   // Generic quick inline update handler
@@ -596,12 +638,13 @@ export function StaffAttendanceReportsTab({ staffMember }: StaffAttendanceReport
       applyServerUpdate(drawerParticipant.accountId, res.participant, res.summary);
       showToast('success', toastMsg);
 
-      // Close drawer if the participant moved out of the current queue
+      // Close drawer if the participant moved out of the current queue (in Retention mode)
       if (
-        outcome === 'cold' ||
-        outcome === 'nope' ||
-        outcome === 'clear_hot' ||
-        (outcome === 'hot' && activeQueue !== 'hot')
+        !isContactsMode &&
+        (outcome === 'cold' ||
+          outcome === 'nope' ||
+          outcome === 'clear_hot' ||
+          (outcome === 'hot' && activeQueue !== 'hot'))
       ) {
         setDrawerParticipantId(null);
       } else {
@@ -638,8 +681,20 @@ export function StaffAttendanceReportsTab({ staffMember }: StaffAttendanceReport
     return counts;
   }, [participants]);
 
-  // Participants in the currently selected queue
+  // Participants in the currently selected queue (or full directory in Contacts mode)
   const queueParticipants = useMemo(() => {
+    if (isContactsMode) {
+      if (contactsStatusFilter === 'all') return participants;
+      return participants.filter((p) => {
+        if (contactsStatusFilter === 'active_checked_in') {
+          return p.bucket === 'active' && p.totalCheckIns > 0;
+        }
+        if (contactsStatusFilter === 'never_checked_in') {
+          return p.totalCheckIns === 0;
+        }
+        return p.bucket === contactsStatusFilter;
+      });
+    }
     return participants.filter((p) => {
       if (activeQueue === 'snoozed_nope') {
         if (snoozedSubFilter === 'snoozed') return p.bucket === 'snoozed';
@@ -648,7 +703,7 @@ export function StaffAttendanceReportsTab({ staffMember }: StaffAttendanceReport
       }
       return p.bucket === activeQueue;
     });
-  }, [participants, activeQueue, snoozedSubFilter]);
+  }, [participants, isContactsMode, contactsStatusFilter, activeQueue, snoozedSubFilter]);
 
   const queueVerifiedCounts = useMemo(() => {
     let known = 0;
@@ -662,7 +717,7 @@ export function StaffAttendanceReportsTab({ staffMember }: StaffAttendanceReport
 
   const filteredParticipants = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
-    return queueParticipants.filter((p) => {
+    const filtered = queueParticipants.filter((p) => {
       if (verifiedFilter !== 'All' && p.verified !== verifiedFilter) {
         return false;
       }
@@ -692,7 +747,34 @@ export function StaffAttendanceReportsTab({ staffMember }: StaffAttendanceReport
       }
       return true;
     });
-  }, [queueParticipants, verifiedFilter, funnelFilter, searchQuery]);
+
+    if (!isContactsMode) return filtered;
+
+    return [...filtered].sort((a, b) => {
+      if (contactsSort === 'recent_checkin') {
+        const ad = a.lastCheckInDate || '';
+        const bd = b.lastCheckInDate || '';
+        if (ad !== bd) return bd.localeCompare(ad);
+      } else if (contactsSort === 'most_checkins') {
+        if (a.totalCheckIns !== b.totalCheckIns) return b.totalCheckIns - a.totalCheckIns;
+      } else if (contactsSort === 'recent_activity') {
+        const ad = a.lastActivityDate || a.lastOutreachDate || '';
+        const bd = b.lastActivityDate || b.lastOutreachDate || '';
+        if (ad !== bd) return bd.localeCompare(ad);
+      }
+      return a.name.localeCompare(b.name);
+    });
+  }, [queueParticipants, verifiedFilter, funnelFilter, searchQuery, isContactsMode, contactsSort]);
+
+  const totalPages = isContactsMode
+    ? Math.max(1, Math.ceil(filteredParticipants.length / CONTACTS_PAGE_SIZE))
+    : 1;
+  const safePage = Math.min(currentPage, totalPages);
+  const displayedParticipants = useMemo(() => {
+    if (!isContactsMode) return filteredParticipants;
+    const start = (safePage - 1) * CONTACTS_PAGE_SIZE;
+    return filteredParticipants.slice(start, start + CONTACTS_PAGE_SIZE);
+  }, [filteredParticipants, isContactsMode, safePage]);
 
   const queueMeta: Record<
     QueueTab,
@@ -728,30 +810,65 @@ export function StaffAttendanceReportsTab({ staffMember }: StaffAttendanceReport
   return (
     <div className="space-y-5">
       {/* Top Hero Banner */}
-      <div className="p-5 rounded-2xl bg-gradient-to-r from-stone-900 via-stone-900 to-indigo-950 text-white shadow-sm flex flex-col lg:flex-row lg:items-center justify-between gap-4">
+      <div
+        className={`p-5 rounded-2xl text-white shadow-sm flex flex-col lg:flex-row lg:items-center justify-between gap-4 ${
+          isContactsMode
+            ? 'bg-gradient-to-r from-stone-900 via-stone-900 to-teal-950'
+            : 'bg-gradient-to-r from-stone-900 via-stone-900 to-indigo-950'
+        }`}
+      >
         <div className="space-y-1.5">
           <div className="flex flex-wrap items-center gap-2">
-            <span className="w-8 h-8 rounded-xl bg-rose-500/20 text-rose-300 border border-rose-400/30 flex items-center justify-center">
-              <Flame className="w-4 h-4" />
+            <span
+              className={`w-8 h-8 rounded-xl border flex items-center justify-center ${
+                isContactsMode
+                  ? 'bg-teal-500/20 text-teal-300 border-teal-400/30'
+                  : 'bg-rose-500/20 text-rose-300 border-rose-400/30'
+              }`}
+            >
+              {isContactsMode ? <Contact className="w-4 h-4" /> : <Flame className="w-4 h-4" />}
             </span>
             <h2 className="font-fredoka text-xl sm:text-2xl font-bold tracking-tight">
-              Attendance Reports &amp; Member Retention
+              {isContactsMode ? 'Contacts' : 'Retention Reports'}
             </h2>
             <span className="px-2.5 py-0.5 rounded-full bg-emerald-500/20 border border-emerald-400/30 text-emerald-200 font-mono text-[10px] font-bold uppercase tracking-wider">
-              Check-Ins Funnel
+              {isContactsMode ? 'All Neon Accounts' : 'Check-Ins Funnel'}
             </span>
           </div>
           <p className="text-xs sm:text-sm text-stone-300 max-w-2xl">
-            Work through rolling check-in retention queues (<strong>Hot Leads → LMBNT → LQBNT → ATBNTY</strong>), view recent staff activities &amp; notes, and reach out via <strong>Google Voice</strong>.
+            {isContactsMode ? (
+              <>
+                Complete searchable directory of all <strong>Neon One Individual Accounts</strong> — view check-ins, recent staff activities, notes, funnel stages, and reach out via <strong>Google Voice</strong>.
+              </>
+            ) : (
+              <>
+                Work through rolling check-in retention queues (<strong>Hot Leads → LMBNT → LQBNT → ATBNTY</strong>), view recent staff activities &amp; notes, and reach out via <strong>Google Voice</strong>.
+              </>
+            )}
           </p>
           {summary && (
             <div className="flex flex-wrap items-center gap-3 pt-1 text-[11px] text-stone-400 font-mono">
-              <span className="flex items-center gap-1">
-                <Users className="w-3.5 h-3.5 text-indigo-300" />
-                {summary.counts.active} Active (0–30d / breathing room)
-              </span>
-              <span>•</span>
-              <span>{summary.actionableTotal} Actionable in Queues</span>
+              {isContactsMode ? (
+                <>
+                  <span className="flex items-center gap-1">
+                    <Users className="w-3.5 h-3.5 text-teal-300" />
+                    {summary.totalAccounts ?? participants.length} Total Neon Accounts
+                  </span>
+                  <span>•</span>
+                  <span>{summary.counts.active} Active Makers</span>
+                  <span>•</span>
+                  <span>{summary.actionableTotal} In Retention Queues</span>
+                </>
+              ) : (
+                <>
+                  <span className="flex items-center gap-1">
+                    <Users className="w-3.5 h-3.5 text-indigo-300" />
+                    {summary.counts.active} Active (0–30d / breathing room)
+                  </span>
+                  <span>•</span>
+                  <span>{summary.actionableTotal} Actionable in Queues</span>
+                </>
+              )}
               {generatedAt && (
                 <>
                   <span>•</span>
@@ -827,7 +944,8 @@ export function StaffAttendanceReportsTab({ staffMember }: StaffAttendanceReport
         </div>
       )}
 
-      {/* Priority Queue Tabs */}
+      {/* Priority Queue Tabs (Retention Reports mode only) */}
+      {!isContactsMode && (
       <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-2.5">
         <button
           type="button"
@@ -972,32 +1090,40 @@ export function StaffAttendanceReportsTab({ staffMember }: StaffAttendanceReport
           </p>
         </button>
       </div>
+      )}
 
       {/* Queue Context Strip + Filter Bar */}
       <div className="p-4 rounded-2xl bg-white border border-stone-200 shadow-2xs space-y-3.5">
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 pb-3 border-b border-stone-100">
-          <div>
-            <h3 className="font-fredoka font-bold text-base text-stone-900">
-              {queueMeta[activeQueue].label}
-            </h3>
-            <p className="text-xs text-stone-500">{queueMeta[activeQueue].shortDesc}</p>
+        {!isContactsMode && (
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 pb-3 border-b border-stone-100">
+            <div>
+              <h3 className="font-fredoka font-bold text-base text-stone-900">
+                {queueMeta[activeQueue].label}
+              </h3>
+              <p className="text-xs text-stone-500">{queueMeta[activeQueue].shortDesc}</p>
+            </div>
+            <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-stone-100 text-stone-600 text-[11px] font-medium self-start sm:self-auto">
+              <Clock className="w-3.5 h-3.5 text-stone-500" />
+              {queueMeta[activeQueue].cooldownHint}
+            </span>
           </div>
-          <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-stone-100 text-stone-600 text-[11px] font-medium self-start sm:self-auto">
-            <Clock className="w-3.5 h-3.5 text-stone-500" />
-            {queueMeta[activeQueue].cooldownHint}
-          </span>
-        </div>
+        )}
 
         {/* Filters Row */}
         <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
           <div className="flex flex-wrap items-center gap-2">
             <div className="inline-flex items-center p-1 rounded-xl bg-stone-100 border border-stone-200">
-              {(
-                [
-                  { id: 'Known', label: 'Known Only', count: queueVerifiedCounts.known },
-                  { id: 'Unknown', label: 'Unknown Only', count: queueVerifiedCounts.unknown },
-                  { id: 'All', label: 'All', count: queueVerifiedCounts.all },
-                ] as const
+              {(isContactsMode
+                ? ([
+                    { id: 'All', label: 'All', count: queueVerifiedCounts.all },
+                    { id: 'Known', label: 'Known', count: queueVerifiedCounts.known },
+                    { id: 'Unknown', label: 'Unknown', count: queueVerifiedCounts.unknown },
+                  ] as const)
+                : ([
+                    { id: 'Known', label: 'Known Only', count: queueVerifiedCounts.known },
+                    { id: 'Unknown', label: 'Unknown Only', count: queueVerifiedCounts.unknown },
+                    { id: 'All', label: 'All', count: queueVerifiedCounts.all },
+                  ] as const)
               ).map((opt) => (
                 <button
                   key={opt.id}
@@ -1035,9 +1161,43 @@ export function StaffAttendanceReportsTab({ staffMember }: StaffAttendanceReport
               <option value="Participant">Funnel: Participant</option>
               <option value="Active">Funnel: Active</option>
               <option value="Leader">Funnel: Leader</option>
+              {isContactsMode && <option value="Nope">Funnel: Nope</option>}
             </select>
 
-            {activeQueue === 'snoozed_nope' && (
+            {isContactsMode && (
+              <>
+                <select
+                  aria-label="Filter by Retention Status"
+                  value={contactsStatusFilter}
+                  onChange={(e) => setContactsStatusFilter(e.target.value as ContactsStatusFilter)}
+                  className="px-3 py-2 rounded-xl border border-stone-200 bg-white text-xs font-semibold text-stone-700 focus:outline-none focus:ring-2 focus:ring-teal-500/30 cursor-pointer"
+                >
+                  <option value="all">Status: All Accounts</option>
+                  <option value="hot">🔥 Hot Leads</option>
+                  <option value="active_checked_in">✅ Active (Checked In)</option>
+                  <option value="lmbnt">📅 LMBNT (31–60d)</option>
+                  <option value="lqbnt">📆 LQBNT (91–180d)</option>
+                  <option value="atbnty">🕰️ ATBNTY (366+d)</option>
+                  <option value="snoozed">❄️ Cold / Snoozed</option>
+                  <option value="nope">🚫 Nope</option>
+                  <option value="never_checked_in">Never Checked In</option>
+                </select>
+
+                <select
+                  aria-label="Sort Contacts"
+                  value={contactsSort}
+                  onChange={(e) => setContactsSort(e.target.value as ContactsSortKey)}
+                  className="px-3 py-2 rounded-xl border border-stone-200 bg-white text-xs font-semibold text-stone-700 focus:outline-none focus:ring-2 focus:ring-teal-500/30 cursor-pointer"
+                >
+                  <option value="name">Sort: Name (A–Z)</option>
+                  <option value="recent_checkin">Sort: Recent Check-In</option>
+                  <option value="most_checkins">Sort: Most Check-Ins</option>
+                  <option value="recent_activity">Sort: Recent Activity</option>
+                </select>
+              </>
+            )}
+
+            {!isContactsMode && activeQueue === 'snoozed_nope' && (
               <div className="inline-flex items-center p-1 rounded-xl bg-stone-100 border border-stone-200">
                 {(
                   [
@@ -1090,7 +1250,9 @@ export function StaffAttendanceReportsTab({ staffMember }: StaffAttendanceReport
         <div className="p-12 rounded-2xl bg-white border border-stone-200 text-center space-y-3">
           <RefreshCw className="w-8 h-8 text-indigo-500 animate-spin mx-auto" />
           <p className="font-fredoka font-bold text-stone-800 text-lg">
-            Building Retention Queues from Neon One...
+            {isContactsMode
+              ? 'Loading All Neon One Contacts...'
+              : 'Building Retention Reports from Neon One...'}
           </p>
           <p className="text-xs text-stone-500 max-w-md mx-auto">
             Analyzing Space &amp; Club Check-Ins, Recent Staff Activities, Outreach Logs, and Member Custom Fields. First load takes ~6–10 seconds and is cached for 5 minutes.
@@ -1100,7 +1262,7 @@ export function StaffAttendanceReportsTab({ staffMember }: StaffAttendanceReport
         <div className="p-8 rounded-2xl bg-rose-50 border border-rose-200 text-center space-y-3">
           <AlertTriangle className="w-8 h-8 text-rose-600 mx-auto" />
           <h3 className="font-fredoka font-bold text-rose-900 text-lg">
-            Could Not Load Attendance Reports
+            {isContactsMode ? 'Could Not Load Contacts' : 'Could Not Load Retention Reports'}
           </h3>
           <p className="text-xs sm:text-sm text-rose-800 max-w-lg mx-auto">{loadError}</p>
           <button
@@ -1116,19 +1278,21 @@ export function StaffAttendanceReportsTab({ staffMember }: StaffAttendanceReport
         <div className="p-10 rounded-2xl bg-white border border-stone-200 text-center space-y-2.5">
           <Sparkles className="w-8 h-8 text-stone-400 mx-auto" />
           <h3 className="font-fredoka font-bold text-stone-800 text-lg">
-            No matching participants in {queueMeta[activeQueue].label}
+            {isContactsMode
+              ? 'No matching contacts found'
+              : `No matching participants in ${queueMeta[activeQueue].label}`}
           </h3>
           <p className="text-xs text-stone-500 max-w-md mx-auto">
-            {verifiedFilter === 'Known' && queueVerifiedCounts.unknown > 0 ? (
+            {!isContactsMode && verifiedFilter === 'Known' && queueVerifiedCounts.unknown > 0 ? (
               <>
                 You are currently viewing <strong>Known Only</strong>, and there are{' '}
                 <strong>{queueVerifiedCounts.unknown} Unknown</strong> participants in this queue waiting to be triaged.
               </>
             ) : (
-              'Everyone in this view is all caught up, or your search/filters narrowed the list to zero.'
+              'Try adjusting your search query or filters.'
             )}
           </p>
-          {verifiedFilter === 'Known' && queueVerifiedCounts.unknown > 0 && (
+          {!isContactsMode && verifiedFilter === 'Known' && queueVerifiedCounts.unknown > 0 && (
             <button
               type="button"
               onClick={() => setVerifiedFilter('Unknown')}
@@ -1140,17 +1304,58 @@ export function StaffAttendanceReportsTab({ staffMember }: StaffAttendanceReport
         </div>
       ) : (
         <div className="space-y-2.5">
-          <div className="flex items-center justify-between px-1 text-xs text-stone-500">
+          <div className="flex flex-wrap items-center justify-between gap-2 px-1 text-xs text-stone-500">
             <span>
-              Showing <strong className="text-stone-800">{filteredParticipants.length}</strong>{' '}
-              {filteredParticipants.length === 1 ? 'participant' : 'participants'}
+              {isContactsMode ? (
+                <>
+                  Showing{' '}
+                  <strong className="text-stone-800">
+                    {(safePage - 1) * CONTACTS_PAGE_SIZE + 1}–
+                    {Math.min(safePage * CONTACTS_PAGE_SIZE, filteredParticipants.length)}
+                  </strong>{' '}
+                  of <strong className="text-stone-800">{filteredParticipants.length}</strong>{' '}
+                  {filteredParticipants.length === 1 ? 'contact' : 'contacts'}
+                </>
+              ) : (
+                <>
+                  Showing <strong className="text-stone-800">{filteredParticipants.length}</strong>{' '}
+                  {filteredParticipants.length === 1 ? 'participant' : 'participants'}
+                </>
+              )}
             </span>
-            <span className="hidden sm:inline">
-              Click any check-in pill to expand last 5 check-ins, staff activities &amp; notes
-            </span>
+
+            {isContactsMode && totalPages > 1 ? (
+              <div className="inline-flex items-center gap-1.5">
+                <button
+                  type="button"
+                  disabled={safePage <= 1}
+                  onClick={() => setCurrentPage((p) => Math.max(1, p - 1))}
+                  className="px-2.5 py-1 rounded-lg bg-white border border-stone-200 text-stone-700 font-bold hover:bg-stone-50 disabled:opacity-40 inline-flex items-center gap-1 cursor-pointer"
+                >
+                  <ChevronLeft className="w-3.5 h-3.5" />
+                  <span>Prev</span>
+                </button>
+                <span className="font-mono text-[11px] px-2 text-stone-600">
+                  Page {safePage} / {totalPages}
+                </span>
+                <button
+                  type="button"
+                  disabled={safePage >= totalPages}
+                  onClick={() => setCurrentPage((p) => Math.min(totalPages, p + 1))}
+                  className="px-2.5 py-1 rounded-lg bg-white border border-stone-200 text-stone-700 font-bold hover:bg-stone-50 disabled:opacity-40 inline-flex items-center gap-1 cursor-pointer"
+                >
+                  <span>Next</span>
+                  <ChevronRight className="w-3.5 h-3.5" />
+                </button>
+              </div>
+            ) : (
+              <span className="hidden sm:inline">
+                Click any check-in pill to expand last 5 check-ins, staff activities &amp; notes
+              </span>
+            )}
           </div>
 
-          {filteredParticipants.map((p) => {
+          {displayedParticipants.map((p) => {
             const isSaving = Boolean(savingAccountIds[p.accountId]);
             const isExpanded = Boolean(expandedRows[p.accountId]);
             const hasPhone = Boolean(toE164Phone(p.phone));
@@ -1179,6 +1384,45 @@ export function StaffAttendanceReportsTab({ staffMember }: StaffAttendanceReport
                       {p.membershipStatus && (
                         <span className="px-2 py-0.5 rounded-full bg-stone-100 text-stone-600 text-[10px] font-bold uppercase tracking-wider">
                           {p.membershipStatus}
+                        </span>
+                      )}
+
+                      {/* Queue Status Pill in full Contacts directory mode */}
+                      {isContactsMode && (
+                        <span
+                          className={`px-2 py-0.5 rounded-full text-[10px] font-bold border ${
+                            p.bucket === 'hot'
+                              ? 'bg-rose-50 text-rose-700 border-rose-200'
+                              : p.bucket === 'lmbnt'
+                              ? 'bg-indigo-50 text-indigo-700 border-indigo-200'
+                              : p.bucket === 'lqbnt'
+                              ? 'bg-amber-50 text-amber-800 border-amber-200'
+                              : p.bucket === 'atbnty'
+                              ? 'bg-purple-50 text-purple-700 border-purple-200'
+                              : p.bucket === 'snoozed'
+                              ? 'bg-sky-50 text-sky-700 border-sky-200'
+                              : p.bucket === 'nope'
+                              ? 'bg-stone-200 text-stone-700 border-stone-300'
+                              : p.totalCheckIns > 0
+                              ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                              : 'bg-stone-50 text-stone-500 border-stone-200'
+                          }`}
+                        >
+                          {p.bucket === 'hot'
+                            ? '🔥 Hot Lead'
+                            : p.bucket === 'lmbnt'
+                            ? '📅 LMBNT'
+                            : p.bucket === 'lqbnt'
+                            ? '📆 LQBNT'
+                            : p.bucket === 'atbnty'
+                            ? '🕰️ ATBNTY'
+                            : p.bucket === 'snoozed'
+                            ? '❄️ Snoozed'
+                            : p.bucket === 'nope'
+                            ? '🚫 Nope'
+                            : p.totalCheckIns > 0
+                            ? '✅ Active'
+                            : 'No Check-Ins'}
                         </span>
                       )}
 
@@ -1661,6 +1905,40 @@ export function StaffAttendanceReportsTab({ staffMember }: StaffAttendanceReport
               </div>
             );
           })}
+
+          {isContactsMode && totalPages > 1 && (
+            <div className="pt-2 flex items-center justify-between gap-2 px-1 text-xs text-stone-600">
+              <span>
+                Page <strong>{safePage}</strong> of <strong>{totalPages}</strong> ({filteredParticipants.length} contacts)
+              </span>
+              <div className="inline-flex items-center gap-1.5">
+                <button
+                  type="button"
+                  disabled={safePage <= 1}
+                  onClick={() => {
+                    setCurrentPage((p) => Math.max(1, p - 1));
+                    window.scrollTo({ top: 0, behavior: 'smooth' });
+                  }}
+                  className="px-3 py-1.5 rounded-xl bg-white border border-stone-200 text-stone-700 font-bold hover:bg-stone-50 disabled:opacity-40 inline-flex items-center gap-1 cursor-pointer"
+                >
+                  <ChevronLeft className="w-3.5 h-3.5" />
+                  <span>Previous</span>
+                </button>
+                <button
+                  type="button"
+                  disabled={safePage >= totalPages}
+                  onClick={() => {
+                    setCurrentPage((p) => Math.min(totalPages, p + 1));
+                    window.scrollTo({ top: 0, behavior: 'smooth' });
+                  }}
+                  className="px-3 py-1.5 rounded-xl bg-white border border-stone-200 text-stone-700 font-bold hover:bg-stone-50 disabled:opacity-40 inline-flex items-center gap-1 cursor-pointer"
+                >
+                  <span>Next</span>
+                  <ChevronRight className="w-3.5 h-3.5" />
+                </button>
+              </div>
+            </div>
+          )}
         </div>
       )}
 

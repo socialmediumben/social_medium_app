@@ -1,4 +1,4 @@
-export const APP_VERSION = '4.9.0';
+export const APP_VERSION = '4.10.0';
 
 export interface ChangelogRelease {
   version: string;
@@ -8,6 +8,17 @@ export interface ChangelogRelease {
 }
 
 export const CHANGELOG: ChangelogRelease[] = [
+  {
+    version: '4.10.0',
+    date: '2026-12-05',
+    title: 'Staff Operations: Renamed "Retention Reports" & New Full "Contacts" Directory Tab',
+    changes: [
+      'Renamed to Retention Reports (/staff?tab=retention): Renamed the Attendance Reports widget and tab to "Retention Reports" across Staff Operations (with backwards-compatible support for ?tab=attendance).',
+      'New Contacts Tab (/staff?tab=contacts): Added a dedicated Contacts directory under Staff Operations displaying the full list of all Neon One Individual Accounts (active makers, retention queues, snoozed/nope, and never-checked-in contacts) with 50-per-page pagination.',
+      'Full Retention Feature Parity on Contacts: Every contact row includes 1-click Known/Unknown verification, inline Funnel Stage updates, editable Staff Notes + Pinned Note, Photo Album URL, expandable Check-Ins & Recent Staff Activities, and the Google Voice Reach Out Drawer.',
+      'Directory Filters & Sorting: Filter Contacts by Verified status, Funnel Stage, or Retention Status (Hot Leads, Active, LMBNT, LQBNT, ATBNTY, Cold/Snoozed, Nope, Never Checked In) and sort by Name (A–Z), Recent Check-In, Most Check-Ins, or Recent Staff Activity.',
+    ],
+  },
   {
     version: '4.9.0',
     date: '2026-12-05',

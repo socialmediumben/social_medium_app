@@ -578,6 +578,7 @@ export interface RetentionParticipant {
 }
 
 export interface RetentionReportsSummary {
+  totalAccounts?: number;
   totalTracked: number;
   actionableTotal: number;
   counts: {
@@ -588,6 +589,7 @@ export interface RetentionReportsSummary {
     snoozed: number;
     nope: number;
     active: number;
+    neverCheckedIn?: number;
     returnedHot: number;
     needsFollowUpHot: number;
     knownInQueues: number;

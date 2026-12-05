@@ -11,6 +11,7 @@ import {
   Home,
   Award,
   Flame,
+  Contact,
 } from 'lucide-react';
 import Link from 'next/link';
 import { StaffDashboardTab } from '@/components/staff/StaffDashboardTab';
@@ -19,7 +20,15 @@ import { StaffCertificationRequestsTab } from '@/components/staff/StaffCertifica
 import { StaffAttendanceReportsTab } from '@/components/staff/StaffAttendanceReportsTab';
 import { getPendingCertificationRequestsCount } from '@/lib/certifications';
 
-type StaffTabKey = 'dashboard' | 'attendance' | 'activity' | 'cert-requests';
+type StaffTabKey = 'dashboard' | 'retention' | 'contacts' | 'activity' | 'cert-requests';
+
+function resolveTabParam(param: string | null): StaffTabKey {
+  if (param === 'retention' || param === 'attendance') return 'retention';
+  if (param === 'contacts') return 'contacts';
+  if (param === 'activity') return 'activity';
+  if (param === 'cert-requests') return 'cert-requests';
+  return 'dashboard';
+}
 
 function StaffPageContent() {
   const searchParams = useSearchParams();
@@ -28,26 +37,13 @@ function StaffPageContent() {
   const { member } = useAuth();
 
   const tabParam = searchParams.get('tab');
-  const [activeTab, setActiveTab] = useState<StaffTabKey>(() => {
-    return tabParam === 'attendance'
-      ? 'attendance'
-      : tabParam === 'activity'
-      ? 'activity'
-      : tabParam === 'cert-requests'
-      ? 'cert-requests'
-      : 'dashboard';
-  });
+  const [activeTab, setActiveTab] = useState<StaffTabKey>(() => resolveTabParam(tabParam));
 
   const [pendingCertCount, setPendingCertCount] = useState<number>(0);
 
   useEffect(() => {
-    if (
-      tabParam === 'attendance' ||
-      tabParam === 'activity' ||
-      tabParam === 'dashboard' ||
-      tabParam === 'cert-requests'
-    ) {
-      setActiveTab(tabParam);
+    if (tabParam) {
+      setActiveTab(resolveTabParam(tabParam));
     }
   }, [tabParam]);
 
@@ -130,15 +126,17 @@ function StaffPageContent() {
           <p className="text-stone-600 text-xs sm:text-sm mt-1">
             {activeTab === 'dashboard'
               ? 'View live event attendance, check-in trends, and member activity ledger.'
-              : activeTab === 'attendance'
-              ? 'Track community engagement, rolling check-in retention queues, and Google Voice outreach.'
+              : activeTab === 'retention'
+              ? 'Work through rolling check-in retention queues, track Hot/Cold leads, and reach out via Google Voice.'
+              : activeTab === 'contacts'
+              ? 'Browse and search every Neon One contact with check-ins, staff notes, recent activities, and Google Voice outreach.'
               : activeTab === 'activity'
               ? 'Log safety walkthroughs, tool certifications, incident reports, and member notes.'
               : 'Review, accept, or decline makerspace tool and machine certification requests.'}
           </p>
         </div>
 
-        {/* Sub-Module Switcher (Dashboard vs Attendance Reports vs Log Activity vs Cert Requests) */}
+        {/* Sub-Module Switcher */}
         <div className="flex items-center gap-1.5 p-1 bg-stone-100 rounded-2xl border border-stone-200 self-start sm:self-auto shrink-0 shadow-xs flex-wrap">
           <button
             type="button"
@@ -155,15 +153,28 @@ function StaffPageContent() {
 
           <button
             type="button"
-            onClick={() => handleTabChange('attendance')}
+            onClick={() => handleTabChange('retention')}
             className={`px-3.5 py-2 rounded-xl text-xs sm:text-sm font-bold flex items-center gap-2 transition-all cursor-pointer ${
-              activeTab === 'attendance'
+              activeTab === 'retention'
                 ? 'bg-rose-600 text-white shadow-sm'
                 : 'text-stone-600 hover:text-stone-900'
             }`}
           >
-            <Flame className={`w-4 h-4 ${activeTab === 'attendance' ? 'text-amber-300' : 'text-rose-500'}`} />
-            <span>Attendance Reports</span>
+            <Flame className={`w-4 h-4 ${activeTab === 'retention' ? 'text-amber-300' : 'text-rose-500'}`} />
+            <span>Retention Reports</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => handleTabChange('contacts')}
+            className={`px-3.5 py-2 rounded-xl text-xs sm:text-sm font-bold flex items-center gap-2 transition-all cursor-pointer ${
+              activeTab === 'contacts'
+                ? 'bg-teal-600 text-white shadow-sm'
+                : 'text-stone-600 hover:text-stone-900'
+            }`}
+          >
+            <Contact className={`w-4 h-4 ${activeTab === 'contacts' ? 'text-teal-100' : 'text-teal-600'}`} />
+            <span>Contacts</span>
           </button>
 
           <button
@@ -202,8 +213,10 @@ function StaffPageContent() {
       {/* Active Tab Content */}
       {activeTab === 'dashboard' ? (
         <StaffDashboardTab />
-      ) : activeTab === 'attendance' ? (
-        <StaffAttendanceReportsTab staffMember={member} />
+      ) : activeTab === 'retention' ? (
+        <StaffAttendanceReportsTab key="retention" staffMember={member} viewMode="retention" />
+      ) : activeTab === 'contacts' ? (
+        <StaffAttendanceReportsTab key="contacts" staffMember={member} viewMode="contacts" />
       ) : activeTab === 'activity' ? (
         <StaffActivityTab />
       ) : (

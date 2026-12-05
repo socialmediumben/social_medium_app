@@ -4223,14 +4223,19 @@ export async function fetchBoardRosterSummary(): Promise<
 // ============================================================================
 
 /**
- * Fetches live attendance retention reports (Hot Leads, LMBNT, LQBNT, ATBNTY, Snoozed, Nope)
- * from the Neon Kiosk backend proxy. Results are cached for 5 minutes server-side unless forceRefresh is true.
+ * Fetches live retention reports (Hot Leads, LMBNT, LQBNT, ATBNTY, Snoozed, Nope)
+ * or the complete Contacts list of all Neon One Individual Accounts (when includeAll = true).
+ * Results are cached for 5 minutes server-side unless forceRefresh is true.
  */
 export async function fetchRetentionReports(
-  forceRefresh = false
+  forceRefresh = false,
+  includeAll = false
 ): Promise<RetentionReportsResponse> {
   try {
-    const query = forceRefresh ? '?refresh=true' : '';
+    const params = new URLSearchParams();
+    if (forceRefresh) params.set('refresh', 'true');
+    if (includeAll) params.set('includeAll', 'true');
+    const query = params.toString() ? `?${params.toString()}` : '';
     const res = await fetch(`${NEON_PROXY_URL}/api/retention-reports${query}`, {
       cache: 'no-store',
     });
