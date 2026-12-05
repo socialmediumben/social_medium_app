@@ -10,12 +10,16 @@ import {
   ClipboardList,
   Home,
   Award,
+  Flame,
 } from 'lucide-react';
 import Link from 'next/link';
 import { StaffDashboardTab } from '@/components/staff/StaffDashboardTab';
 import { StaffActivityTab } from '@/components/staff/StaffActivityTab';
 import { StaffCertificationRequestsTab } from '@/components/staff/StaffCertificationRequestsTab';
+import { StaffAttendanceReportsTab } from '@/components/staff/StaffAttendanceReportsTab';
 import { getPendingCertificationRequestsCount } from '@/lib/certifications';
+
+type StaffTabKey = 'dashboard' | 'attendance' | 'activity' | 'cert-requests';
 
 function StaffPageContent() {
   const searchParams = useSearchParams();
@@ -24,8 +28,10 @@ function StaffPageContent() {
   const { member } = useAuth();
 
   const tabParam = searchParams.get('tab');
-  const [activeTab, setActiveTab] = useState<'dashboard' | 'activity' | 'cert-requests'>(() => {
-    return tabParam === 'activity'
+  const [activeTab, setActiveTab] = useState<StaffTabKey>(() => {
+    return tabParam === 'attendance'
+      ? 'attendance'
+      : tabParam === 'activity'
       ? 'activity'
       : tabParam === 'cert-requests'
       ? 'cert-requests'
@@ -35,7 +41,12 @@ function StaffPageContent() {
   const [pendingCertCount, setPendingCertCount] = useState<number>(0);
 
   useEffect(() => {
-    if (tabParam === 'activity' || tabParam === 'dashboard' || tabParam === 'cert-requests') {
+    if (
+      tabParam === 'attendance' ||
+      tabParam === 'activity' ||
+      tabParam === 'dashboard' ||
+      tabParam === 'cert-requests'
+    ) {
       setActiveTab(tabParam);
     }
   }, [tabParam]);
@@ -51,7 +62,7 @@ function StaffPageContent() {
     };
   }, []);
 
-  const handleTabChange = (newTab: 'dashboard' | 'activity' | 'cert-requests') => {
+  const handleTabChange = (newTab: StaffTabKey) => {
     setActiveTab(newTab);
     router.replace(`/staff?tab=${newTab}`, { scroll: false });
   };
@@ -119,13 +130,15 @@ function StaffPageContent() {
           <p className="text-stone-600 text-xs sm:text-sm mt-1">
             {activeTab === 'dashboard'
               ? 'View live event attendance, check-in trends, and member activity ledger.'
+              : activeTab === 'attendance'
+              ? 'Track community engagement, rolling check-in retention queues, and Google Voice outreach.'
               : activeTab === 'activity'
               ? 'Log safety walkthroughs, tool certifications, incident reports, and member notes.'
               : 'Review, accept, or decline makerspace tool and machine certification requests.'}
           </p>
         </div>
 
-        {/* Sub-Module Switcher (Dashboard vs Log Activity vs Cert Requests) */}
+        {/* Sub-Module Switcher (Dashboard vs Attendance Reports vs Log Activity vs Cert Requests) */}
         <div className="flex items-center gap-1.5 p-1 bg-stone-100 rounded-2xl border border-stone-200 self-start sm:self-auto shrink-0 shadow-xs flex-wrap">
           <button
             type="button"
@@ -138,6 +151,19 @@ function StaffPageContent() {
           >
             <BarChart3 className="w-4 h-4 text-indigo-600" />
             <span>Dashboard</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => handleTabChange('attendance')}
+            className={`px-3.5 py-2 rounded-xl text-xs sm:text-sm font-bold flex items-center gap-2 transition-all cursor-pointer ${
+              activeTab === 'attendance'
+                ? 'bg-rose-600 text-white shadow-sm'
+                : 'text-stone-600 hover:text-stone-900'
+            }`}
+          >
+            <Flame className={`w-4 h-4 ${activeTab === 'attendance' ? 'text-amber-300' : 'text-rose-500'}`} />
+            <span>Attendance Reports</span>
           </button>
 
           <button
@@ -176,6 +202,8 @@ function StaffPageContent() {
       {/* Active Tab Content */}
       {activeTab === 'dashboard' ? (
         <StaffDashboardTab />
+      ) : activeTab === 'attendance' ? (
+        <StaffAttendanceReportsTab staffMember={member} />
       ) : activeTab === 'activity' ? (
         <StaffActivityTab />
       ) : (

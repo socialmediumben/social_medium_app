@@ -1,0 +1,1872 @@
+'use client';
+
+import React, { useState, useEffect, useMemo, useCallback } from 'react';
+import {
+  Flame,
+  Calendar,
+  CalendarRange,
+  History,
+  Snowflake,
+  RefreshCw,
+  Search,
+  Phone,
+  MessageSquare,
+  Copy,
+  Check,
+  CheckCircle2,
+  X,
+  ExternalLink,
+  Camera,
+  ChevronDown,
+  ChevronUp,
+  AlertTriangle,
+  Sparkles,
+  Clock,
+  Ban,
+  RotateCcw,
+  Mail,
+  Send,
+  UserCheck,
+  Link2,
+  Pencil,
+  Users,
+  FileText,
+} from 'lucide-react';
+import {
+  MemberProfile,
+  VerifiedStatus,
+  FunnelStage,
+  RetentionParticipant,
+  RetentionReportsSummary,
+  RetentionUpdateInput,
+} from '@/lib/types';
+import {
+  fetchRetentionReports,
+  updateRetentionParticipant,
+  fetchNeonSystemUsers,
+} from '@/lib/neon';
+
+type QueueTab = 'hot' | 'lmbnt' | 'lqbnt' | 'atbnty' | 'snoozed_nope';
+type VerifiedFilter = 'Known' | 'Unknown' | 'All';
+type FunnelFilter = 'All' | 'Untagged' | 'Special Interests' | 'Participant' | 'Active' | 'Leader';
+type SnoozedSubFilter = 'all' | 'snoozed' | 'nope';
+type OutreachChannel = 'text' | 'call' | 'email' | 'in_person';
+
+interface MessageTemplate {
+  id: string;
+  label: string;
+  buckets: QueueTab[];
+  body: string;
+}
+
+const MESSAGE_TEMPLATES: MessageTemplate[] = [
+  {
+    id: 'lmbnt-checkin',
+    label: 'Friendly Check-In (LMBNT)',
+    buckets: ['lmbnt', 'hot'],
+    body: "Hey {FirstName}! It's Ilana from Social Medium Makerspace 👋 Saw you last came in for {LastCheckIn} on {LastDate} and wanted to check in — are you working on any fun projects lately? Would love to see you back in the space soon!",
+  },
+  {
+    id: 'lqbnt-reconnect',
+    label: 'Quarterly Reconnect (LQBNT)',
+    buckets: ['lqbnt', 'hot'],
+    body: "Hi {FirstName}! This is Ilana over at Social Medium Makerspace. It's been a little while since we saw you at {LastCheckIn} ({LastDate})! We've got awesome clubs and workshops coming up — let me know if there's anything you'd love to check out!",
+  },
+  {
+    id: 'atbnty-winback',
+    label: 'Long-Time No See (ATBNTY)',
+    buckets: ['atbnty', 'snoozed_nope'],
+    body: "Hey {FirstName}! Ilana here from Social Medium Makerspace. We were thinking of you since it's been a while since your last visit ({LastDate})! So much new stuff has happened in the space — we'd love to welcome you back anytime you want to drop in!",
+  },
+  {
+    id: 'hot-followup',
+    label: 'Hot Lead Follow-Up',
+    buckets: ['hot'],
+    body: "Hey {FirstName}! Just following up from our last chat at Social Medium Makerspace — hope your week is going great! Let me know if you want to swing by for open hours or a club soon 🙌",
+  },
+  {
+    id: 'hot-returned',
+    label: 'Welcome Back! (Returned)',
+    buckets: ['hot'],
+    body: "Hey {FirstName}! So awesome seeing you back at Social Medium for {LastCheckIn} on {LastDate} 🎉 Hope you had a great time — let me know if you want to get plugged into any upcoming clubs or projects!",
+  },
+];
+
+const FUNNEL_STAGE_OPTIONS: Array<{ value: FunnelStage; label: string }> = [
+  { value: '', label: 'Untagged' },
+  { value: 'Special Interests', label: 'Special Interests' },
+  { value: 'Participant', label: 'Participant' },
+  { value: 'Active', label: 'Active' },
+  { value: 'Leader', label: 'Leader' },
+  { value: 'Nope', label: 'Nope (Exclude)' },
+];
+
+/**
+ * Formats a US phone number into E.164 (+1XXXXXXXXXX) for Google Voice deep links.
+ */
+function toE164Phone(rawPhone: string): string | null {
+  if (!rawPhone) return null;
+  const digits = rawPhone.replace(/\D/g, '');
+  if (digits.length === 10) return `+1${digits}`;
+  if (digits.length === 11 && digits.startsWith('1')) return `+${digits}`;
+  if (digits.length >= 10 && rawPhone.trim().startsWith('+')) return `+${digits}`;
+  return null;
+}
+
+function getGoogleVoiceTextUrl(rawPhone: string): string | null {
+  const e164 = toE164Phone(rawPhone);
+  if (!e164) return null;
+  return `https://voice.google.com/u/0/messages?itemId=t.${encodeURIComponent(e164)}`;
+}
+
+function getGoogleVoiceCallUrl(rawPhone: string): string | null {
+  const e164 = toE164Phone(rawPhone);
+  if (!e164) return null;
+  return `https://voice.google.com/u/0/calls?a=nc,${encodeURIComponent(e164)}`;
+}
+
+function fillTemplate(templateBody: string, p: RetentionParticipant): string {
+  const firstName = (p.preferredName || p.firstName || p.name.split(' ')[0] || 'friend').trim();
+  const lastCheckIn = p.lastCheckInSubject
+    ? p.lastCheckInSubject.replace(/\s*check-in$/i, '').trim() || 'the makerspace'
+    : 'the makerspace';
+  const lastDate = p.lastCheckInDateFormatted || 'your last visit';
+
+  return templateBody
+    .replace(/\{FirstName\}/g, firstName)
+    .replace(/\{LastCheckIn\}/g, lastCheckIn)
+    .replace(/\{LastDate\}/g, lastDate);
+}
+
+function getDefaultTemplateForParticipant(p: RetentionParticipant): MessageTemplate {
+  if (p.bucket === 'hot' && p.returnedSinceOutreach) {
+    return MESSAGE_TEMPLATES.find((t) => t.id === 'hot-returned') || MESSAGE_TEMPLATES[0];
+  }
+  if (p.bucket === 'hot') {
+    return MESSAGE_TEMPLATES.find((t) => t.id === 'hot-followup') || MESSAGE_TEMPLATES[0];
+  }
+  if (p.bucket === 'lqbnt') {
+    return MESSAGE_TEMPLATES.find((t) => t.id === 'lqbnt-reconnect') || MESSAGE_TEMPLATES[1];
+  }
+  if (p.bucket === 'atbnty') {
+    return MESSAGE_TEMPLATES.find((t) => t.id === 'atbnty-winback') || MESSAGE_TEMPLATES[2];
+  }
+  return MESSAGE_TEMPLATES[0];
+}
+
+function funnelBadgeClasses(stage: FunnelStage): string {
+  switch (stage) {
+    case 'Leader':
+      return 'bg-purple-100 text-purple-800 border-purple-200';
+    case 'Active':
+      return 'bg-emerald-100 text-emerald-800 border-emerald-200';
+    case 'Participant':
+      return 'bg-sky-100 text-sky-800 border-sky-200';
+    case 'Special Interests':
+      return 'bg-amber-100 text-amber-800 border-amber-200';
+    case 'Nope':
+      return 'bg-stone-200 text-stone-700 border-stone-300';
+    default:
+      return 'bg-stone-100 text-stone-500 border-stone-200';
+  }
+}
+
+interface StaffAttendanceReportsTabProps {
+  staffMember: MemberProfile | null | undefined;
+}
+
+export function StaffAttendanceReportsTab({ staffMember }: StaffAttendanceReportsTabProps) {
+  const [participants, setParticipants] = useState<RetentionParticipant[]>([]);
+  const [summary, setSummary] = useState<RetentionReportsSummary | null>(null);
+  const [generatedAt, setGeneratedAt] = useState<string | null>(null);
+  const [isCached, setIsCached] = useState<boolean>(false);
+  const [missingFields, setMissingFields] = useState<string[]>([]);
+  const [isLoading, setIsLoading] = useState<boolean>(true);
+  const [isRefreshing, setIsRefreshing] = useState<boolean>(false);
+  const [loadError, setLoadError] = useState<string | null>(null);
+
+  // Queue & Filter State
+  const [activeQueue, setActiveQueue] = useState<QueueTab>('hot');
+  const [verifiedFilter, setVerifiedFilter] = useState<VerifiedFilter>('Known');
+  const [funnelFilter, setFunnelFilter] = useState<FunnelFilter>('All');
+  const [snoozedSubFilter, setSnoozedSubFilter] = useState<SnoozedSubFilter>('all');
+  const [searchQuery, setSearchQuery] = useState<string>('');
+
+  // Row Interaction State
+  const [expandedRows, setExpandedRows] = useState<Record<string, boolean>>({});
+  const [savingAccountIds, setSavingAccountIds] = useState<Record<string, boolean>>({});
+  const [photoModalTarget, setPhotoModalTarget] = useState<RetentionParticipant | null>(null);
+  const [photoUrlDraft, setPhotoUrlDraft] = useState<string>('');
+
+  // Google Voice Outreach Drawer State
+  const [drawerParticipantId, setDrawerParticipantId] = useState<string | null>(null);
+  const [selectedTemplateId, setSelectedTemplateId] = useState<string>(MESSAGE_TEMPLATES[0].id);
+  const [messageDraft, setMessageDraft] = useState<string>('');
+  const [outreachChannel, setOutreachChannel] = useState<OutreachChannel>('text');
+  const [outreachNote, setOutreachNote] = useState<string>('');
+  const [customCooldownDays, setCustomCooldownDays] = useState<number>(30);
+  const [copiedState, setCopiedState] = useState<'message' | 'phone' | null>(null);
+  const [isSubmittingDrawer, setIsSubmittingDrawer] = useState<boolean>(false);
+
+  // Staff System User ID resolution (for Neon activity attribution)
+  const [staffSystemUserId, setStaffSystemUserId] = useState<string | undefined>(undefined);
+
+  // Toast feedback
+  const [toast, setToast] = useState<{ type: 'success' | 'error'; message: string } | null>(null);
+
+  const showToast = useCallback((type: 'success' | 'error', message: string) => {
+    setToast({ type, message });
+    setTimeout(() => {
+      setToast((prev) => (prev?.message === message ? null : prev));
+    }, 4500);
+  }, []);
+
+  // Resolve logged-in staff member's Neon System User ID
+  useEffect(() => {
+    if (!staffMember) return;
+    fetchNeonSystemUsers()
+      .then((users) => {
+        const last = (staffMember.lastName || '').trim().toLowerCase();
+        const first = (staffMember.firstName || '').trim().toLowerCase();
+        const pref = (staffMember.preferredName || '').trim().toLowerCase();
+        const matched = users.find(
+          (u) =>
+            u.lastName.toLowerCase() === last &&
+            (u.firstName.toLowerCase() === first || (pref && u.firstName.toLowerCase() === pref))
+        );
+        if (matched?.id) {
+          setStaffSystemUserId(matched.id);
+        }
+      })
+      .catch(() => {});
+  }, [staffMember]);
+
+  const loadReports = useCallback(async (forceRefresh = false) => {
+    if (forceRefresh) {
+      setIsRefreshing(true);
+    } else {
+      setIsLoading(true);
+    }
+    setLoadError(null);
+
+    try {
+      const res = await fetchRetentionReports(forceRefresh);
+      if (!res.success) {
+        setLoadError(res.error || 'Failed to load retention reports.');
+        return;
+      }
+
+      setParticipants(res.participants || []);
+      setSummary(res.summary || null);
+      setGeneratedAt(res.generatedAt || null);
+      setIsCached(Boolean(res.cached));
+      setMissingFields(res.missingFields || []);
+
+      // On initial load, if Hot Leads has 0 people but LMBNT has people, default smoothly to LMBNT
+      if (!forceRefresh && res.summary && res.summary.counts.hot === 0 && res.summary.counts.lmbnt > 0) {
+        setActiveQueue((prev) => (prev === 'hot' ? 'lmbnt' : prev));
+      }
+
+      if (forceRefresh) {
+        showToast('success', 'Attendance reports refreshed live from Neon One.');
+      }
+    } catch (err: any) {
+      setLoadError(err?.message || 'Unexpected error loading attendance reports.');
+    } finally {
+      setIsLoading(false);
+      setIsRefreshing(false);
+    }
+  }, [showToast]);
+
+  useEffect(() => {
+    loadReports(false);
+  }, [loadReports]);
+
+  const staffDisplayName = useMemo(() => {
+    if (!staffMember) return 'Staff';
+    if (staffMember.preferredName && staffMember.lastName) {
+      return `${staffMember.preferredName} ${staffMember.lastName}`;
+    }
+    return staffMember.name || staffMember.preferredName || 'Staff';
+  }, [staffMember]);
+
+  // Helper to apply an updated participant from server response into local state
+  const applyServerUpdate = useCallback(
+    (
+      accountId: string,
+      updatedParticipant: RetentionParticipant | null | undefined,
+      updatedSummary: RetentionReportsSummary | null | undefined
+    ) => {
+      if (updatedSummary) {
+        setSummary(updatedSummary);
+      }
+      if (updatedParticipant) {
+        setParticipants((prev) => {
+          if (updatedParticipant.bucket === 'active') {
+            return prev.filter((p) => p.accountId !== accountId);
+          }
+          const exists = prev.some((p) => p.accountId === accountId);
+          if (exists) {
+            return prev.map((p) => (p.accountId === accountId ? updatedParticipant : p));
+          }
+          return [updatedParticipant, ...prev];
+        });
+      }
+    },
+    []
+  );
+
+  // Generic quick inline update handler
+  const handleQuickUpdate = async (
+    participant: RetentionParticipant,
+    patch: Omit<RetentionUpdateInput, 'accountId' | 'staffName' | 'staffSystemUserId'>,
+    successMessage: string
+  ) => {
+    const id = participant.accountId;
+    setSavingAccountIds((prev) => ({ ...prev, [id]: true }));
+    try {
+      const res = await updateRetentionParticipant({
+        accountId: id,
+        staffName: staffDisplayName,
+        staffSystemUserId,
+        reportSource: participant.bucket,
+        ...patch,
+      });
+
+      if (!res.success) {
+        showToast('error', res.error || 'Failed to update Neon One.');
+        return false;
+      }
+
+      applyServerUpdate(id, res.participant, res.summary);
+      showToast('success', successMessage);
+      return true;
+    } finally {
+      setSavingAccountIds((prev) => ({ ...prev, [id]: false }));
+    }
+  };
+
+  // Open Outreach Drawer for a participant
+  const openDrawer = (participant: RetentionParticipant) => {
+    const defaultTpl = getDefaultTemplateForParticipant(participant);
+    setDrawerParticipantId(participant.accountId);
+    setSelectedTemplateId(defaultTpl.id);
+    setMessageDraft(fillTemplate(defaultTpl.body, participant));
+    setOutreachChannel(participant.phone ? 'text' : 'email');
+    setOutreachNote('');
+    setCustomCooldownDays(participant.recommendedCooldownDays || 30);
+    setCopiedState(null);
+  };
+
+  const drawerParticipant = useMemo(
+    () => participants.find((p) => p.accountId === drawerParticipantId) || null,
+    [participants, drawerParticipantId]
+  );
+
+  const handleCopyText = async (text: string, type: 'message' | 'phone') => {
+    try {
+      await navigator.clipboard.writeText(text);
+      setCopiedState(type);
+      setTimeout(() => setCopiedState(null), 2200);
+    } catch (_) {
+      showToast('error', 'Clipboard copy blocked by browser — please copy manually.');
+    }
+  };
+
+  const handleOpenGoogleVoiceText = async (participant: RetentionParticipant) => {
+    const gvUrl = getGoogleVoiceTextUrl(participant.phone);
+    if (!gvUrl) {
+      showToast('error', 'No valid 10-digit phone number on file for Google Voice.');
+      return;
+    }
+    if (messageDraft.trim()) {
+      try {
+        await navigator.clipboard.writeText(messageDraft.trim());
+        setCopiedState('message');
+        setTimeout(() => setCopiedState(null), 3000);
+      } catch (_) {}
+    }
+    setOutreachChannel('text');
+    window.open(gvUrl, '_blank', 'noopener,noreferrer');
+    showToast('success', 'Message copied to clipboard! Paste & send in Google Voice.');
+  };
+
+  const handleDrawerOutcome = async (
+    outcome: 'hot' | 'cold' | 'nope' | 'log_only' | 'clear_hot'
+  ) => {
+    if (!drawerParticipant) return;
+    setIsSubmittingDrawer(true);
+
+    try {
+      const payload: RetentionUpdateInput = {
+        accountId: drawerParticipant.accountId,
+        logOutreach: true,
+        outreachChannel,
+        outreachNote: outreachNote.trim() || undefined,
+        staffName: staffDisplayName,
+        staffSystemUserId,
+        reportSource: drawerParticipant.bucket,
+      };
+
+      let toastMsg = '';
+      if (outcome === 'hot') {
+        payload.leadStatus = 'Hot';
+        payload.clearCooldown = true;
+        toastMsg = `🔥 Marked ${drawerParticipant.name} as Hot Lead & logged outreach in Neon One.`;
+      } else if (outcome === 'cold') {
+        payload.leadStatus = 'Cold';
+        payload.cooldownDays = customCooldownDays;
+        toastMsg = `❄️ Marked ${drawerParticipant.name} as Cold (${customCooldownDays}d cooldown) & logged outreach.`;
+      } else if (outcome === 'nope') {
+        payload.funnelStage = 'Nope';
+        toastMsg = `🚫 Marked ${drawerParticipant.name} as Nope (permanently excluded from reports).`;
+      } else if (outcome === 'clear_hot') {
+        payload.leadStatus = '';
+        payload.clearCooldown = true;
+        toastMsg = `✅ Cleared Hot Lead status for ${drawerParticipant.name} & logged follow-up.`;
+      } else {
+        toastMsg = `📝 Logged outreach attempt for ${drawerParticipant.name} in Neon One.`;
+      }
+
+      const res = await updateRetentionParticipant(payload);
+      if (!res.success) {
+        showToast('error', res.error || 'Failed to save outcome to Neon One.');
+        return;
+      }
+
+      applyServerUpdate(drawerParticipant.accountId, res.participant, res.summary);
+      showToast('success', toastMsg);
+
+      // Close drawer if the participant moved out of the current queue
+      if (outcome === 'cold' || outcome === 'nope' || outcome === 'clear_hot' || (outcome === 'hot' && activeQueue !== 'hot')) {
+        setDrawerParticipantId(null);
+      } else {
+        setOutreachNote('');
+      }
+    } finally {
+      setIsSubmittingDrawer(false);
+    }
+  };
+
+  // Queue-level counts (computed dynamically from participants so inline updates reflect instantaneously)
+  const queueCounts = useMemo(() => {
+    const counts = {
+      hot: 0,
+      returnedHot: 0,
+      needsFollowUpHot: 0,
+      lmbnt: 0,
+      lqbnt: 0,
+      atbnty: 0,
+      snoozed: 0,
+      nope: 0,
+    };
+    for (const p of participants) {
+      if (p.bucket === 'hot') {
+        counts.hot++;
+        if (p.returnedSinceOutreach) counts.returnedHot++;
+        if (p.needsFollowUp) counts.needsFollowUpHot++;
+      } else if (p.bucket === 'lmbnt') counts.lmbnt++;
+      else if (p.bucket === 'lqbnt') counts.lqbnt++;
+      else if (p.bucket === 'atbnty') counts.atbnty++;
+      else if (p.bucket === 'snoozed') counts.snoozed++;
+      else if (p.bucket === 'nope') counts.nope++;
+    }
+    return counts;
+  }, [participants]);
+
+  // Participants in the currently selected queue (before Verified / Funnel / Search filters)
+  const queueParticipants = useMemo(() => {
+    return participants.filter((p) => {
+      if (activeQueue === 'snoozed_nope') {
+        if (snoozedSubFilter === 'snoozed') return p.bucket === 'snoozed';
+        if (snoozedSubFilter === 'nope') return p.bucket === 'nope';
+        return p.bucket === 'snoozed' || p.bucket === 'nope';
+      }
+      return p.bucket === activeQueue;
+    });
+  }, [participants, activeQueue, snoozedSubFilter]);
+
+  // Verified breakdown inside current queue (for filter pill badges)
+  const queueVerifiedCounts = useMemo(() => {
+    let known = 0;
+    let unknown = 0;
+    for (const p of queueParticipants) {
+      if (p.verified === 'Known') known++;
+      else unknown++;
+    }
+    return { known, unknown, all: queueParticipants.length };
+  }, [queueParticipants]);
+
+  // Filtered participants list
+  const filteredParticipants = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+    return queueParticipants.filter((p) => {
+      if (verifiedFilter !== 'All' && p.verified !== verifiedFilter) {
+        return false;
+      }
+      if (funnelFilter !== 'All') {
+        if (funnelFilter === 'Untagged' && p.funnelStage !== '') return false;
+        if (funnelFilter !== 'Untagged' && p.funnelStage !== funnelFilter) return false;
+      }
+      if (q) {
+        const haystack = [
+          p.name,
+          p.firstName,
+          p.lastName,
+          p.preferredName,
+          p.email,
+          p.phone,
+          p.lastCheckInSubject,
+          p.funnelStage,
+          p.accountId,
+          ...(p.interests || []),
+        ]
+          .join(' ')
+          .toLowerCase();
+        if (!haystack.includes(q)) return false;
+      }
+      return true;
+    });
+  }, [queueParticipants, verifiedFilter, funnelFilter, searchQuery]);
+
+  const queueMeta: Record<
+    QueueTab,
+    { label: string; shortDesc: string; cooldownHint: string }
+  > = {
+    hot: {
+      label: 'Hot Leads',
+      shortDesc: 'Priority 0 — Engaged conversations & members who returned after outreach.',
+      cooldownHint: 'Highlights 🎉 Returned! & 14+ day stale follow-ups',
+    },
+    lmbnt: {
+      label: 'LMBNT (31–60d)',
+      shortDesc: 'Last Month, But Not This — 0 check-ins in 0–30d, ≥1 check-in in 31–60d.',
+      cooldownHint: 'Marking Cold sets a 30-day cooldown',
+    },
+    lqbnt: {
+      label: 'LQBNT (91–180d)',
+      shortDesc: 'Last Quarter, But Not This — 0 check-ins in 0–90d, ≥1 check-in in 91–180d.',
+      cooldownHint: 'Marking Cold sets a 90-day cooldown',
+    },
+    atbnty: {
+      label: 'ATBNTY (366+d)',
+      shortDesc: 'All Time, But Not This Year — 0 check-ins in 0–365d, ≥1 check-in 366+d ago.',
+      cooldownHint: 'Marking Cold sets a 365-day cooldown (or mark Nope)',
+    },
+    snoozed_nope: {
+      label: 'Snoozed / Nope',
+      shortDesc: 'Audit view of Cold cooldown accounts and permanently excluded Nope accounts.',
+      cooldownHint: 'Un-snooze or restore anytime',
+    },
+  };
+
+  return (
+    <div className="space-y-5">
+      {/* Top Hero Banner */}
+      <div className="p-5 rounded-2xl bg-gradient-to-r from-stone-900 via-stone-900 to-indigo-950 text-white shadow-sm flex flex-col lg:flex-row lg:items-center justify-between gap-4">
+        <div className="space-y-1.5">
+          <div className="flex flex-wrap items-center gap-2">
+            <span className="w-8 h-8 rounded-xl bg-rose-500/20 text-rose-300 border border-rose-400/30 flex items-center justify-center">
+              <Flame className="w-4 h-4" />
+            </span>
+            <h2 className="font-fredoka text-xl sm:text-2xl font-bold tracking-tight">
+              Attendance Reports &amp; Member Retention
+            </h2>
+            <span className="px-2.5 py-0.5 rounded-full bg-emerald-500/20 border border-emerald-400/30 text-emerald-200 font-mono text-[10px] font-bold uppercase tracking-wider">
+              Check-Ins Funnel
+            </span>
+          </div>
+          <p className="text-xs sm:text-sm text-stone-300 max-w-2xl">
+            Work through rolling check-in retention queues (<strong>Hot Leads → LMBNT → LQBNT → ATBNTY</strong>), triage Known/Unknown visitors, update Funnel Stages, and reach out via <strong>Google Voice</strong>.
+          </p>
+          {summary && (
+            <div className="flex flex-wrap items-center gap-3 pt-1 text-[11px] text-stone-400 font-mono">
+              <span className="flex items-center gap-1">
+                <Users className="w-3.5 h-3.5 text-indigo-300" />
+                {summary.counts.active} Active (0–30d / breathing room)
+              </span>
+              <span>•</span>
+              <span>{summary.actionableTotal} Actionable in Queues</span>
+              {generatedAt && (
+                <>
+                  <span>•</span>
+                  <span>
+                    Synced {new Date(generatedAt).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}{' '}
+                    {isCached ? '(5m cache)' : '(live)'}
+                  </span>
+                </>
+              )}
+            </div>
+          )}
+        </div>
+
+        <div className="flex items-center gap-2 self-start lg:self-auto shrink-0">
+          <button
+            type="button"
+            onClick={() => loadReports(true)}
+            disabled={isRefreshing || isLoading}
+            className="px-3.5 py-2 rounded-xl text-xs font-semibold bg-white/10 hover:bg-white/20 text-white border border-white/20 flex items-center gap-2 transition-colors cursor-pointer disabled:opacity-50"
+          >
+            <RefreshCw className={`w-3.5 h-3.5 ${isRefreshing ? 'animate-spin' : ''}`} />
+            <span>{isRefreshing ? 'Syncing Neon...' : 'Refresh from Neon'}</span>
+          </button>
+        </div>
+      </div>
+
+      {/* Missing Neon Custom Fields Warning */}
+      {missingFields.length > 0 && (
+        <div className="p-4 rounded-2xl bg-amber-50 border border-amber-200 text-amber-900 text-xs sm:text-sm flex items-start gap-3">
+          <AlertTriangle className="w-5 h-5 text-amber-600 shrink-0 mt-0.5" />
+          <div>
+            <p className="font-bold">Some Neon One Custom Fields were not discovered:</p>
+            <p className="text-amber-800 mt-0.5">
+              Missing: <strong>{missingFields.join(', ')}</strong>. Check that their exact names exist under Account Custom Fields in Neon One, then click Refresh.
+            </p>
+          </div>
+        </div>
+      )}
+
+      {/* Toast Notification */}
+      {toast && (
+        <div
+          className={`p-3.5 rounded-2xl border text-xs sm:text-sm font-semibold flex items-center justify-between gap-3 shadow-xs ${
+            toast.type === 'success'
+              ? 'bg-emerald-50 border-emerald-200 text-emerald-900'
+              : 'bg-rose-50 border-rose-200 text-rose-900'
+          }`}
+        >
+          <div className="flex items-center gap-2">
+            {toast.type === 'success' ? (
+              <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
+            ) : (
+              <AlertTriangle className="w-4 h-4 text-rose-600 shrink-0" />
+            )}
+            <span>{toast.message}</span>
+          </div>
+          <button
+            type="button"
+            onClick={() => setToast(null)}
+            className="text-stone-400 hover:text-stone-700 cursor-pointer"
+          >
+            <X className="w-4 h-4" />
+          </button>
+        </div>
+      )}
+
+      {/* Priority Queue Tabs */}
+      <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-2.5">
+        {/* 1. Hot Leads */}
+        <button
+          type="button"
+          onClick={() => setActiveQueue('hot')}
+          className={`p-3.5 rounded-2xl border text-left transition-all cursor-pointer ${
+            activeQueue === 'hot'
+              ? 'bg-rose-600 text-white border-rose-600 shadow-md ring-2 ring-rose-200'
+              : 'bg-white hover:bg-rose-50/60 text-stone-800 border-stone-200'
+          }`}
+        >
+          <div className="flex items-center justify-between gap-2">
+            <span className="text-xs font-bold flex items-center gap-1.5">
+              <Flame className={`w-4 h-4 ${activeQueue === 'hot' ? 'text-amber-300' : 'text-rose-500'}`} />
+              Hot Leads
+            </span>
+            <span
+              className={`px-2 py-0.5 rounded-full text-xs font-black font-mono ${
+                activeQueue === 'hot' ? 'bg-white/20 text-white' : 'bg-rose-100 text-rose-700'
+              }`}
+            >
+              {queueCounts.hot}
+            </span>
+          </div>
+          <div className={`mt-1.5 text-[11px] flex flex-wrap gap-1.5 ${activeQueue === 'hot' ? 'text-rose-100' : 'text-stone-500'}`}>
+            {queueCounts.returnedHot > 0 && (
+              <span className="font-semibold">🎉 {queueCounts.returnedHot} returned</span>
+            )}
+            {queueCounts.needsFollowUpHot > 0 && (
+              <span className="font-semibold">⏰ {queueCounts.needsFollowUpHot} 14d+</span>
+            )}
+            {queueCounts.returnedHot === 0 && queueCounts.needsFollowUpHot === 0 && (
+              <span>Priority 0 queue</span>
+            )}
+          </div>
+        </button>
+
+        {/* 2. LMBNT */}
+        <button
+          type="button"
+          onClick={() => setActiveQueue('lmbnt')}
+          className={`p-3.5 rounded-2xl border text-left transition-all cursor-pointer ${
+            activeQueue === 'lmbnt'
+              ? 'bg-indigo-600 text-white border-indigo-600 shadow-md ring-2 ring-indigo-200'
+              : 'bg-white hover:bg-indigo-50/50 text-stone-800 border-stone-200'
+          }`}
+        >
+          <div className="flex items-center justify-between gap-2">
+            <span className="text-xs font-bold flex items-center gap-1.5">
+              <Calendar className={`w-4 h-4 ${activeQueue === 'lmbnt' ? 'text-indigo-200' : 'text-indigo-600'}`} />
+              LMBNT
+            </span>
+            <span
+              className={`px-2 py-0.5 rounded-full text-xs font-black font-mono ${
+                activeQueue === 'lmbnt' ? 'bg-white/20 text-white' : 'bg-indigo-100 text-indigo-700'
+              }`}
+            >
+              {queueCounts.lmbnt}
+            </span>
+          </div>
+          <p className={`mt-1.5 text-[11px] ${activeQueue === 'lmbnt' ? 'text-indigo-100' : 'text-stone-500'}`}>
+            31–60d · 30d Cold snooze
+          </p>
+        </button>
+
+        {/* 3. LQBNT */}
+        <button
+          type="button"
+          onClick={() => setActiveQueue('lqbnt')}
+          className={`p-3.5 rounded-2xl border text-left transition-all cursor-pointer ${
+            activeQueue === 'lqbnt'
+              ? 'bg-amber-600 text-white border-amber-600 shadow-md ring-2 ring-amber-200'
+              : 'bg-white hover:bg-amber-50/50 text-stone-800 border-stone-200'
+          }`}
+        >
+          <div className="flex items-center justify-between gap-2">
+            <span className="text-xs font-bold flex items-center gap-1.5">
+              <CalendarRange className={`w-4 h-4 ${activeQueue === 'lqbnt' ? 'text-amber-200' : 'text-amber-600'}`} />
+              LQBNT
+            </span>
+            <span
+              className={`px-2 py-0.5 rounded-full text-xs font-black font-mono ${
+                activeQueue === 'lqbnt' ? 'bg-white/20 text-white' : 'bg-amber-100 text-amber-800'
+              }`}
+            >
+              {queueCounts.lqbnt}
+            </span>
+          </div>
+          <p className={`mt-1.5 text-[11px] ${activeQueue === 'lqbnt' ? 'text-amber-100' : 'text-stone-500'}`}>
+            91–180d · 90d Cold snooze
+          </p>
+        </button>
+
+        {/* 4. ATBNTY */}
+        <button
+          type="button"
+          onClick={() => setActiveQueue('atbnty')}
+          className={`p-3.5 rounded-2xl border text-left transition-all cursor-pointer ${
+            activeQueue === 'atbnty'
+              ? 'bg-purple-700 text-white border-purple-700 shadow-md ring-2 ring-purple-200'
+              : 'bg-white hover:bg-purple-50/50 text-stone-800 border-stone-200'
+          }`}
+        >
+          <div className="flex items-center justify-between gap-2">
+            <span className="text-xs font-bold flex items-center gap-1.5">
+              <History className={`w-4 h-4 ${activeQueue === 'atbnty' ? 'text-purple-200' : 'text-purple-600'}`} />
+              ATBNTY
+            </span>
+            <span
+              className={`px-2 py-0.5 rounded-full text-xs font-black font-mono ${
+                activeQueue === 'atbnty' ? 'bg-white/20 text-white' : 'bg-purple-100 text-purple-700'
+              }`}
+            >
+              {queueCounts.atbnty}
+            </span>
+          </div>
+          <p className={`mt-1.5 text-[11px] ${activeQueue === 'atbnty' ? 'text-purple-100' : 'text-stone-500'}`}>
+            366+d · 365d Cold snooze
+          </p>
+        </button>
+
+        {/* 5. Snoozed / Nope */}
+        <button
+          type="button"
+          onClick={() => setActiveQueue('snoozed_nope')}
+          className={`p-3.5 rounded-2xl border text-left transition-all cursor-pointer col-span-2 sm:col-span-1 ${
+            activeQueue === 'snoozed_nope'
+              ? 'bg-stone-800 text-white border-stone-800 shadow-md ring-2 ring-stone-300'
+              : 'bg-white hover:bg-stone-50 text-stone-800 border-stone-200'
+          }`}
+        >
+          <div className="flex items-center justify-between gap-2">
+            <span className="text-xs font-bold flex items-center gap-1.5">
+              <Snowflake className={`w-4 h-4 ${activeQueue === 'snoozed_nope' ? 'text-sky-300' : 'text-sky-600'}`} />
+              Snoozed / Nope
+            </span>
+            <span
+              className={`px-2 py-0.5 rounded-full text-xs font-black font-mono ${
+                activeQueue === 'snoozed_nope' ? 'bg-white/20 text-white' : 'bg-stone-100 text-stone-700'
+              }`}
+            >
+              {queueCounts.snoozed + queueCounts.nope}
+            </span>
+          </div>
+          <p className={`mt-1.5 text-[11px] ${activeQueue === 'snoozed_nope' ? 'text-stone-300' : 'text-stone-500'}`}>
+            {queueCounts.snoozed} Cold · {queueCounts.nope} Nope
+          </p>
+        </button>
+      </div>
+
+      {/* Queue Context Strip + Filter Bar */}
+      <div className="p-4 rounded-2xl bg-white border border-stone-200 shadow-2xs space-y-3.5">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 pb-3 border-b border-stone-100">
+          <div>
+            <h3 className="font-fredoka font-bold text-base text-stone-900">
+              {queueMeta[activeQueue].label}
+            </h3>
+            <p className="text-xs text-stone-500">{queueMeta[activeQueue].shortDesc}</p>
+          </div>
+          <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-stone-100 text-stone-600 text-[11px] font-medium self-start sm:self-auto">
+            <Clock className="w-3.5 h-3.5 text-stone-500" />
+            {queueMeta[activeQueue].cooldownHint}
+          </span>
+        </div>
+
+        {/* Filters Row */}
+        <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
+          <div className="flex flex-wrap items-center gap-2">
+            {/* Verified Filter Pill Group */}
+            <div className="inline-flex items-center p-1 rounded-xl bg-stone-100 border border-stone-200">
+              {(
+                [
+                  { id: 'Known', label: 'Known Only', count: queueVerifiedCounts.known },
+                  { id: 'Unknown', label: 'Unknown Only', count: queueVerifiedCounts.unknown },
+                  { id: 'All', label: 'All', count: queueVerifiedCounts.all },
+                ] as const
+              ).map((opt) => (
+                <button
+                  key={opt.id}
+                  type="button"
+                  onClick={() => setVerifiedFilter(opt.id)}
+                  className={`px-2.5 py-1.5 rounded-lg text-xs font-bold transition-all cursor-pointer flex items-center gap-1.5 ${
+                    verifiedFilter === opt.id
+                      ? 'bg-white text-stone-900 shadow-xs'
+                      : 'text-stone-600 hover:text-stone-900'
+                  }`}
+                >
+                  <span>{opt.label}</span>
+                  <span
+                    className={`px-1.5 py-0.2 rounded-full text-[10px] font-mono ${
+                      verifiedFilter === opt.id
+                        ? 'bg-indigo-100 text-indigo-700'
+                        : 'bg-stone-200/80 text-stone-600'
+                    }`}
+                  >
+                    {opt.count}
+                  </span>
+                </button>
+              ))}
+            </div>
+
+            {/* Funnel Stage Dropdown Filter */}
+            <select
+              aria-label="Filter by Funnel Stage"
+              value={funnelFilter}
+              onChange={(e) => setFunnelFilter(e.target.value as FunnelFilter)}
+              className="px-3 py-2 rounded-xl border border-stone-200 bg-white text-xs font-semibold text-stone-700 focus:outline-none focus:ring-2 focus:ring-indigo-500/30 cursor-pointer"
+            >
+              <option value="All">Funnel: All Stages</option>
+              <option value="Untagged">Funnel: Untagged</option>
+              <option value="Special Interests">Funnel: Special Interests</option>
+              <option value="Participant">Funnel: Participant</option>
+              <option value="Active">Funnel: Active</option>
+              <option value="Leader">Funnel: Leader</option>
+            </select>
+
+            {/* Snoozed vs Nope Sub-filter */}
+            {activeQueue === 'snoozed_nope' && (
+              <div className="inline-flex items-center p-1 rounded-xl bg-stone-100 border border-stone-200">
+                {(
+                  [
+                    { id: 'all', label: 'All' },
+                    { id: 'snoozed', label: '❄️ Cold Only' },
+                    { id: 'nope', label: '🚫 Nope Only' },
+                  ] as const
+                ).map((sub) => (
+                  <button
+                    key={sub.id}
+                    type="button"
+                    onClick={() => setSnoozedSubFilter(sub.id)}
+                    className={`px-2.5 py-1.5 rounded-lg text-xs font-bold transition-all cursor-pointer ${
+                      snoozedSubFilter === sub.id
+                        ? 'bg-white text-stone-900 shadow-xs'
+                        : 'text-stone-600 hover:text-stone-900'
+                    }`}
+                  >
+                    {sub.label}
+                  </button>
+                ))}
+              </div>
+            )}
+          </div>
+
+          {/* Search Input */}
+          <div className="relative flex-1 lg:max-w-xs">
+            <Search className="w-4 h-4 text-stone-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+            <input
+              type="text"
+              value={searchQuery}
+              onChange={(e) => setSearchQuery(e.target.value)}
+              placeholder="Search name, phone, email, club..."
+              className="w-full pl-9 pr-8 py-2 rounded-xl border border-stone-200 bg-stone-50/70 focus:bg-white text-xs sm:text-sm text-stone-800 placeholder:text-stone-400 focus:outline-none focus:ring-2 focus:ring-indigo-500/30"
+            />
+            {searchQuery && (
+              <button
+                type="button"
+                onClick={() => setSearchQuery('')}
+                className="absolute right-2.5 top-1/2 -translate-y-1/2 text-stone-400 hover:text-stone-700 cursor-pointer"
+              >
+                <X className="w-3.5 h-3.5" />
+              </button>
+            )}
+          </div>
+        </div>
+      </div>
+
+      {/* Main Queue List / Loading / Error / Empty States */}
+      {isLoading ? (
+        <div className="p-12 rounded-2xl bg-white border border-stone-200 text-center space-y-3">
+          <RefreshCw className="w-8 h-8 text-indigo-500 animate-spin mx-auto" />
+          <p className="font-fredoka font-bold text-stone-800 text-lg">
+            Building Retention Queues from Neon One...
+          </p>
+          <p className="text-xs text-stone-500 max-w-md mx-auto">
+            Analyzing Space &amp; Club Check-Ins, Outreach Logs, and Member Custom Fields. First load takes ~6–10 seconds and is cached for 5 minutes.
+          </p>
+        </div>
+      ) : loadError ? (
+        <div className="p-8 rounded-2xl bg-rose-50 border border-rose-200 text-center space-y-3">
+          <AlertTriangle className="w-8 h-8 text-rose-600 mx-auto" />
+          <h3 className="font-fredoka font-bold text-rose-900 text-lg">
+            Could Not Load Attendance Reports
+          </h3>
+          <p className="text-xs sm:text-sm text-rose-800 max-w-lg mx-auto">{loadError}</p>
+          <button
+            type="button"
+            onClick={() => loadReports(true)}
+            className="px-4 py-2 rounded-xl bg-rose-600 hover:bg-rose-700 text-white text-xs font-bold cursor-pointer inline-flex items-center gap-2"
+          >
+            <RefreshCw className="w-3.5 h-3.5" />
+            Try Again
+          </button>
+        </div>
+      ) : filteredParticipants.length === 0 ? (
+        <div className="p-10 rounded-2xl bg-white border border-stone-200 text-center space-y-2.5">
+          <Sparkles className="w-8 h-8 text-stone-400 mx-auto" />
+          <h3 className="font-fredoka font-bold text-stone-800 text-lg">
+            No matching participants in {queueMeta[activeQueue].label}
+          </h3>
+          <p className="text-xs text-stone-500 max-w-md mx-auto">
+            {verifiedFilter === 'Known' && queueVerifiedCounts.unknown > 0 ? (
+              <>
+                You are currently viewing <strong>Known Only</strong>, and there are{' '}
+                <strong>{queueVerifiedCounts.unknown} Unknown</strong> participants in this queue waiting to be triaged.
+              </>
+            ) : (
+              'Everyone in this view is all caught up, or your search/filters narrowed the list to zero.'
+            )}
+          </p>
+          {verifiedFilter === 'Known' && queueVerifiedCounts.unknown > 0 && (
+            <button
+              type="button"
+              onClick={() => setVerifiedFilter('Unknown')}
+              className="mt-2 px-4 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold cursor-pointer inline-flex items-center gap-1.5"
+            >
+              View {queueVerifiedCounts.unknown} Unknown Visitors
+            </button>
+          )}
+        </div>
+      ) : (
+        <div className="space-y-2.5">
+          <div className="flex items-center justify-between px-1 text-xs text-stone-500">
+            <span>
+              Showing <strong className="text-stone-800">{filteredParticipants.length}</strong>{' '}
+              {filteredParticipants.length === 1 ? 'participant' : 'participants'}
+            </span>
+            <span className="hidden sm:inline">
+              Click any check-in date to expand their last 5 check-ins
+            </span>
+          </div>
+
+          {filteredParticipants.map((p) => {
+            const isSaving = Boolean(savingAccountIds[p.accountId]);
+            const isExpanded = Boolean(expandedRows[p.accountId]);
+            const hasPhone = Boolean(toE164Phone(p.phone));
+
+            return (
+              <div
+                key={p.accountId}
+                className={`rounded-2xl bg-white border transition-all shadow-2xs ${
+                  p.bucket === 'hot' && p.returnedSinceOutreach
+                    ? 'border-emerald-300 ring-1 ring-emerald-100'
+                    : p.bucket === 'hot' && p.needsFollowUp
+                    ? 'border-amber-300 ring-1 ring-amber-100'
+                    : 'border-stone-200 hover:border-stone-300'
+                }`}
+              >
+                {/* Main Row */}
+                <div className="p-3.5 sm:p-4 flex flex-col lg:flex-row lg:items-center justify-between gap-3.5">
+                  {/* Left: Participant Identity + Status Badges */}
+                  <div className="min-w-0 flex-1 space-y-1.5">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className="font-fredoka font-bold text-base text-stone-900 truncate">
+                        {p.name}
+                      </span>
+
+                      {p.membershipStatus && (
+                        <span className="px-2 py-0.5 rounded-full bg-stone-100 text-stone-600 text-[10px] font-bold uppercase tracking-wider">
+                          {p.membershipStatus}
+                        </span>
+                      )}
+
+                      {/* Hot Lead Special Callout Badges */}
+                      {p.bucket === 'hot' && p.returnedSinceOutreach && (
+                        <span className="px-2.5 py-0.5 rounded-full bg-emerald-100 text-emerald-800 border border-emerald-200 text-[11px] font-extrabold inline-flex items-center gap-1">
+                          🎉 Returned!
+                        </span>
+                      )}
+                      {p.bucket === 'hot' && p.needsFollowUp && (
+                        <span className="px-2.5 py-0.5 rounded-full bg-amber-100 text-amber-900 border border-amber-300 text-[11px] font-bold inline-flex items-center gap-1">
+                          ⏰ Follow-up ({p.daysSinceLastOutreach}d)
+                        </span>
+                      )}
+                      {p.cooldownExpired && p.bucket !== 'snoozed' && p.bucket !== 'nope' && (
+                        <span className="px-2 py-0.5 rounded-full bg-sky-100 text-sky-800 border border-sky-200 text-[10px] font-bold">
+                          🔄 Cooldown Expired
+                        </span>
+                      )}
+                      {p.bucket === 'snoozed' && (
+                        <span className="px-2.5 py-0.5 rounded-full bg-sky-50 text-sky-800 border border-sky-200 text-[11px] font-bold">
+                          ❄️ Snoozed{p.outreachCooldownFormatted ? ` until ${p.outreachCooldownFormatted}` : ' (No date)'}
+                        </span>
+                      )}
+                      {p.bucket === 'nope' && (
+                        <span className="px-2.5 py-0.5 rounded-full bg-stone-200 text-stone-700 text-[11px] font-bold">
+                          🚫 Nope (Excluded)
+                        </span>
+                      )}
+                    </div>
+
+                    {/* Contact + Attempts Row */}
+                    <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-stone-500">
+                      {p.phone ? (
+                        <span className="inline-flex items-center gap-1 text-stone-700 font-medium">
+                          <Phone className="w-3 h-3 text-stone-400" />
+                          {p.phone}
+                        </span>
+                      ) : (
+                        <span className="inline-flex items-center gap-1 text-stone-400 italic">
+                          <Phone className="w-3 h-3" />
+                          No phone
+                        </span>
+                      )}
+                      {p.email && (
+                        <span className="inline-flex items-center gap-1 truncate max-w-[220px]">
+                          <Mail className="w-3 h-3 text-stone-400 shrink-0" />
+                          <span className="truncate">{p.email}</span>
+                        </span>
+                      )}
+                      <span
+                        className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-semibold ${
+                          p.outreachAttemptsCount > 0
+                            ? 'bg-indigo-50 text-indigo-700 border border-indigo-100'
+                            : 'bg-stone-100 text-stone-500'
+                        }`}
+                      >
+                        <MessageSquare className="w-3 h-3" />
+                        {p.outreachAttemptsCount > 0
+                          ? `${p.outreachAttemptsCount} ${p.outreachAttemptsCount === 1 ? 'attempt' : 'attempts'} · Last: ${p.lastOutreachDateFormatted}`
+                          : 'No outreach yet'}
+                      </span>
+                    </div>
+                  </div>
+
+                  {/* Middle: Last Check-In (Expandable) */}
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setExpandedRows((prev) => ({ ...prev, [p.accountId]: !prev[p.accountId] }))
+                    }
+                    className="flex items-center justify-between lg:justify-start gap-2.5 px-3 py-2 rounded-xl bg-stone-50 hover:bg-stone-100 border border-stone-200/80 text-left transition-colors cursor-pointer lg:min-w-[235px]"
+                    title="Click to view last 5 check-ins & outreach history"
+                  >
+                    <div className="min-w-0">
+                      {p.lastCheckInDateFormatted ? (
+                        <>
+                          <div className="flex items-center gap-1.5">
+                            <span className="font-mono font-bold text-xs text-stone-900">
+                              {p.lastCheckInDateFormatted}
+                            </span>
+                            <span className="text-[11px] font-semibold text-stone-500">
+                              ({p.daysSinceLastCheckIn === 0 ? 'Today' : `${p.daysSinceLastCheckIn}d ago`})
+                            </span>
+                          </div>
+                          <div className="flex items-center gap-1.5 mt-0.5">
+                            <span
+                              className={`px-1.5 py-0.2 rounded text-[10px] font-bold uppercase ${
+                                p.lastCheckInType === 'club'
+                                  ? 'bg-purple-100 text-purple-700'
+                                  : 'bg-teal-100 text-teal-700'
+                              }`}
+                            >
+                              {p.lastCheckInType === 'club' ? 'Club' : 'Space'}
+                            </span>
+                            <span className="text-[11px] text-stone-600 truncate max-w-[140px]">
+                              {p.lastCheckInSubject || 'Check-In'}
+                            </span>
+                          </div>
+                        </>
+                      ) : (
+                        <div className="text-xs text-stone-400 italic">No check-ins logged</div>
+                      )}
+                    </div>
+                    <div className="flex items-center gap-1 text-stone-400 shrink-0">
+                      <span className="text-[10px] font-mono bg-white px-1.5 py-0.5 rounded border border-stone-200 text-stone-600">
+                        {p.totalCheckIns}×
+                      </span>
+                      {isExpanded ? <ChevronUp className="w-4 h-4" /> : <ChevronDown className="w-4 h-4" />}
+                    </div>
+                  </button>
+
+                  {/* Right: Inline Controls (Verified Toggle, Funnel Stage, Photo Album, Reach Out) */}
+                  <div className="flex flex-wrap items-center gap-2 shrink-0">
+                    {/* 1-Click Verified Pill Toggle */}
+                    <button
+                      type="button"
+                      disabled={isSaving}
+                      onClick={() => {
+                        const nextVal: VerifiedStatus = p.verified === 'Known' ? 'Unknown' : 'Known';
+                        handleQuickUpdate(
+                          p,
+                          { verified: nextVal },
+                          `${p.name} marked as ${nextVal} in Neon One.`
+                        );
+                      }}
+                      title="Click to toggle Known / Unknown"
+                      className={`px-2.5 py-1.5 rounded-xl text-xs font-bold border transition-all cursor-pointer inline-flex items-center gap-1 disabled:opacity-50 ${
+                        p.verified === 'Known'
+                          ? 'bg-emerald-50 hover:bg-emerald-100 text-emerald-800 border-emerald-200'
+                          : 'bg-stone-100 hover:bg-stone-200 text-stone-600 border-stone-200'
+                      }`}
+                    >
+                      <UserCheck className="w-3.5 h-3.5" />
+                      <span>{p.verified}</span>
+                    </button>
+
+                    {/* Inline Funnel Stage Dropdown */}
+                    <select
+                      aria-label={`Funnel Stage for ${p.name}`}
+                      disabled={isSaving}
+                      value={p.funnelStage}
+                      onChange={(e) => {
+                        const nextStage = e.target.value as FunnelStage;
+                        handleQuickUpdate(
+                          p,
+                          { funnelStage: nextStage },
+                          nextStage
+                            ? `${p.name} moved to Funnel Stage "${nextStage}".`
+                            : `Cleared Funnel Stage for ${p.name}.`
+                        );
+                      }}
+                      className={`px-2.5 py-1.5 rounded-xl text-xs font-bold border cursor-pointer focus:outline-none focus:ring-2 focus:ring-indigo-500/30 disabled:opacity-50 ${funnelBadgeClasses(
+                        p.funnelStage
+                      )}`}
+                    >
+                      {FUNNEL_STAGE_OPTIONS.map((opt) => (
+                        <option key={opt.value || 'untagged'} value={opt.value} className="bg-white text-stone-800">
+                          {opt.label}
+                        </option>
+                      ))}
+                    </select>
+
+                    {/* Photo Album Icon / Link */}
+                    {p.photoAlbumUrl ? (
+                      <div className="inline-flex items-center rounded-xl border border-indigo-200 bg-indigo-50 overflow-hidden">
+                        <a
+                          href={p.photoAlbumUrl}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          title="Open member's Google Photos Album"
+                          className="px-2 py-1.5 text-indigo-700 hover:bg-indigo-100 transition-colors inline-flex items-center gap-1 text-xs font-bold"
+                        >
+                          <Camera className="w-3.5 h-3.5" />
+                        </a>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setPhotoModalTarget(p);
+                            setPhotoUrlDraft(p.photoAlbumUrl || '');
+                          }}
+                          title="Edit Photo Album URL"
+                          className="px-1.5 py-1.5 text-indigo-500 hover:bg-indigo-100 hover:text-indigo-800 border-l border-indigo-200 cursor-pointer"
+                        >
+                          <Pencil className="w-3 h-3" />
+                        </button>
+                      </div>
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setPhotoModalTarget(p);
+                          setPhotoUrlDraft('');
+                        }}
+                        title="Add Google Photos Album URL"
+                        className="p-1.5 rounded-xl border border-dashed border-stone-300 text-stone-400 hover:text-indigo-600 hover:border-indigo-300 hover:bg-indigo-50/40 transition-colors cursor-pointer"
+                      >
+                        <Camera className="w-4 h-4" />
+                      </button>
+                    )}
+
+                    {/* Quick Un-snooze / Restore for Snoozed & Nope tab */}
+                    {p.bucket === 'snoozed' && (
+                      <button
+                        type="button"
+                        disabled={isSaving}
+                        onClick={() =>
+                          handleQuickUpdate(
+                            p,
+                            { leadStatus: '', clearCooldown: true },
+                            `Un-snoozed ${p.name} — returned to active retention queue.`
+                          )
+                        }
+                        className="px-2.5 py-1.5 rounded-xl bg-sky-600 hover:bg-sky-700 text-white text-xs font-bold inline-flex items-center gap-1 cursor-pointer disabled:opacity-50"
+                      >
+                        <RotateCcw className="w-3.5 h-3.5" />
+                        <span>Un-snooze</span>
+                      </button>
+                    )}
+                    {p.bucket === 'nope' && (
+                      <button
+                        type="button"
+                        disabled={isSaving}
+                        onClick={() =>
+                          handleQuickUpdate(
+                            p,
+                            { funnelStage: '' },
+                            `Restored ${p.name} from Nope — Funnel Stage cleared.`
+                          )
+                        }
+                        className="px-2.5 py-1.5 rounded-xl bg-stone-700 hover:bg-stone-800 text-white text-xs font-bold inline-flex items-center gap-1 cursor-pointer disabled:opacity-50"
+                      >
+                        <RotateCcw className="w-3.5 h-3.5" />
+                        <span>Restore</span>
+                      </button>
+                    )}
+
+                    {/* Primary Google Voice Outreach Drawer CTA */}
+                    <button
+                      type="button"
+                      onClick={() => openDrawer(p)}
+                      className={`px-3.5 py-1.5 rounded-xl text-xs font-bold inline-flex items-center gap-1.5 transition-all cursor-pointer shadow-xs ${
+                        hasPhone
+                          ? 'bg-indigo-600 hover:bg-indigo-700 text-white'
+                          : 'bg-stone-800 hover:bg-stone-900 text-white'
+                      }`}
+                    >
+                      <Send className="w-3.5 h-3.5" />
+                      <span>Reach Out</span>
+                    </button>
+                  </div>
+                </div>
+
+                {/* Expandable Detail Strip (Last 5 Check-Ins, Interests, Recent Outreach) */}
+                {isExpanded && (
+                  <div className="px-4 pb-4 pt-3 border-t border-stone-100 bg-stone-50/70 rounded-b-2xl grid grid-cols-1 md:grid-cols-2 gap-4 text-xs">
+                    {/* Recent Check-Ins */}
+                    <div className="space-y-1.5">
+                      <p className="font-bold text-stone-700 uppercase tracking-wider text-[10px]">
+                        Last {p.recentCheckIns.length} Check-Ins ({p.totalCheckIns} total)
+                      </p>
+                      {p.recentCheckIns.length === 0 ? (
+                        <p className="text-stone-400 italic">No Space or Club Check-Ins on record.</p>
+                      ) : (
+                        <ul className="space-y-1">
+                          {p.recentCheckIns.map((ci, idx) => (
+                            <li
+                              key={`${ci.activityId || idx}-${ci.date}`}
+                              className="flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg bg-white border border-stone-200/70"
+                            >
+                              <div className="flex items-center gap-2 min-w-0">
+                                <span
+                                  className={`px-1.5 py-0.5 rounded text-[10px] font-bold uppercase shrink-0 ${
+                                    ci.type === 'club'
+                                      ? 'bg-purple-100 text-purple-700'
+                                      : 'bg-teal-100 text-teal-700'
+                                  }`}
+                                >
+                                  {ci.type}
+                                </span>
+                                <span className="text-stone-800 font-medium truncate">
+                                  {ci.subject}
+                                </span>
+                              </div>
+                              <span className="font-mono text-stone-500 shrink-0">
+                                {ci.dateFormatted}
+                              </span>
+                            </li>
+                          ))}
+                        </ul>
+                      )}
+                    </div>
+
+                    {/* Interests + Outreach History */}
+                    <div className="space-y-2.5">
+                      {p.interests && p.interests.length > 0 && (
+                        <div>
+                          <p className="font-bold text-stone-700 uppercase tracking-wider text-[10px] mb-1">
+                            Interests
+                          </p>
+                          <div className="flex flex-wrap gap-1.5">
+                            {p.interests.map((int) => (
+                              <span
+                                key={int}
+                                className="px-2 py-0.5 rounded-full bg-white border border-stone-200 text-stone-700 text-[11px] font-medium"
+                              >
+                                {int}
+                              </span>
+                            ))}
+                          </div>
+                        </div>
+                      )}
+
+                      <div>
+                        <p className="font-bold text-stone-700 uppercase tracking-wider text-[10px] mb-1">
+                          Recent Outreach History ({p.outreachAttemptsCount})
+                        </p>
+                        {p.recentOutreach.length === 0 ? (
+                          <p className="text-stone-400 italic">No retention outreach logged yet.</p>
+                        ) : (
+                          <ul className="space-y-1">
+                            {p.recentOutreach.map((out, idx) => (
+                              <li
+                                key={`${out.activityId || idx}-${out.date}`}
+                                className="px-2.5 py-1.5 rounded-lg bg-white border border-stone-200/70 space-y-0.5"
+                              >
+                                <div className="flex items-center justify-between gap-2">
+                                  <span className="font-semibold text-stone-800 truncate">
+                                    {out.subject}
+                                  </span>
+                                  <span className="font-mono text-stone-500 shrink-0">
+                                    {out.dateFormatted}
+                                  </span>
+                                </div>
+                                {out.note && (
+                                  <p className="text-[11px] text-stone-500 line-clamp-2">{out.note}</p>
+                                )}
+                              </li>
+                            ))}
+                          </ul>
+                        )}
+                      </div>
+                    </div>
+                  </div>
+                )}
+              </div>
+            );
+          })}
+        </div>
+      )}
+
+      {/* Photo Album URL Quick Modal */}
+      {photoModalTarget && (
+        <div className="fixed inset-0 z-50 bg-stone-950/50 backdrop-blur-xs flex items-center justify-center p-4">
+          <div className="w-full max-w-md rounded-2xl bg-white border border-stone-200 shadow-2xl p-5 space-y-4">
+            <div className="flex items-center justify-between">
+              <div className="flex items-center gap-2">
+                <span className="w-8 h-8 rounded-xl bg-indigo-100 text-indigo-700 flex items-center justify-center">
+                  <Camera className="w-4 h-4" />
+                </span>
+                <div>
+                  <h3 className="font-fredoka font-bold text-base text-stone-900">
+                    Photo Album URL
+                  </h3>
+                  <p className="text-xs text-stone-500">{photoModalTarget.name}</p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setPhotoModalTarget(null)}
+                className="p-1 text-stone-400 hover:text-stone-700 cursor-pointer"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            <div className="space-y-1.5">
+              <label className="text-xs font-bold text-stone-700 block">
+                Google Photos Shared Album Link
+              </label>
+              <input
+                type="url"
+                value={photoUrlDraft}
+                onChange={(e) => setPhotoUrlDraft(e.target.value)}
+                placeholder="https://photos.app.goo.gl/..."
+                className="w-full px-3 py-2 rounded-xl border border-stone-300 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500/30"
+              />
+              <p className="text-[11px] text-stone-500">
+                Saves directly to Neon One&apos;s <strong>Photo Album URL</strong> custom field. Leave blank to clear.
+              </p>
+            </div>
+
+            <div className="flex items-center justify-end gap-2 pt-2">
+              <button
+                type="button"
+                onClick={() => setPhotoModalTarget(null)}
+                className="px-3.5 py-2 rounded-xl bg-stone-100 hover:bg-stone-200 text-stone-700 text-xs font-bold cursor-pointer"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                disabled={Boolean(savingAccountIds[photoModalTarget.accountId])}
+                onClick={async () => {
+                  const ok = await handleQuickUpdate(
+                    photoModalTarget,
+                    { photoAlbumUrl: photoUrlDraft.trim() },
+                    photoUrlDraft.trim()
+                      ? `Saved Photo Album URL for ${photoModalTarget.name}.`
+                      : `Cleared Photo Album URL for ${photoModalTarget.name}.`
+                  );
+                  if (ok) setPhotoModalTarget(null);
+                }}
+                className="px-4 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold cursor-pointer disabled:opacity-50"
+              >
+                Save to Neon One
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Google Voice Outreach Slide-Over Drawer */}
+      {drawerParticipant && (
+        <div className="fixed inset-0 z-50 bg-stone-950/50 backdrop-blur-xs flex justify-end">
+          <div className="w-full max-w-xl bg-white h-full shadow-2xl border-l border-stone-200 flex flex-col overflow-hidden">
+            {/* Drawer Header */}
+            <div className="p-5 bg-stone-900 text-white flex items-start justify-between gap-3 shrink-0">
+              <div className="space-y-1 min-w-0">
+                <div className="flex flex-wrap items-center gap-2">
+                  <h3 className="font-fredoka font-bold text-xl truncate">
+                    {drawerParticipant.name}
+                  </h3>
+                  <span className="px-2 py-0.5 rounded-full bg-white/15 text-stone-200 font-mono text-[10px] font-bold">
+                    ID #{drawerParticipant.accountId}
+                  </span>
+                  {drawerParticipant.returnedSinceOutreach && (
+                    <span className="px-2 py-0.5 rounded-full bg-emerald-500/25 border border-emerald-400/40 text-emerald-200 text-[10px] font-bold">
+                      🎉 Returned!
+                    </span>
+                  )}
+                </div>
+                <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-stone-300">
+                  <span>{drawerParticipant.phone || 'No phone on file'}</span>
+                  {drawerParticipant.email && <span>• {drawerParticipant.email}</span>}
+                </div>
+                {drawerParticipant.lastCheckInDateFormatted && (
+                  <p className="text-[11px] text-stone-400">
+                    Last check-in: <strong className="text-stone-200">{drawerParticipant.lastCheckInDateFormatted}</strong> ({drawerParticipant.daysSinceLastCheckIn}d ago · {drawerParticipant.lastCheckInSubject})
+                  </p>
+                )}
+              </div>
+
+              <button
+                type="button"
+                onClick={() => setDrawerParticipantId(null)}
+                className="p-1.5 rounded-lg bg-white/10 hover:bg-white/20 text-white cursor-pointer shrink-0"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            {/* Drawer Scrollable Body */}
+            <div className="flex-1 overflow-y-auto p-5 space-y-5">
+              {/* Quick Profile Metadata Bar (Verified, Funnel Stage, Photo Album) */}
+              <div className="p-3.5 rounded-2xl bg-stone-50 border border-stone-200 flex flex-wrap items-center justify-between gap-2.5">
+                <div className="flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const nextVal: VerifiedStatus =
+                        drawerParticipant.verified === 'Known' ? 'Unknown' : 'Known';
+                      handleQuickUpdate(
+                        drawerParticipant,
+                        { verified: nextVal },
+                        `${drawerParticipant.name} marked ${nextVal}.`
+                      );
+                    }}
+                    className={`px-2.5 py-1.5 rounded-xl text-xs font-bold border cursor-pointer inline-flex items-center gap-1 ${
+                      drawerParticipant.verified === 'Known'
+                        ? 'bg-emerald-100 text-emerald-800 border-emerald-200'
+                        : 'bg-white text-stone-600 border-stone-200'
+                    }`}
+                  >
+                    <UserCheck className="w-3.5 h-3.5" />
+                    {drawerParticipant.verified}
+                  </button>
+
+                  <select
+                    aria-label="Participant Funnel Stage"
+                    value={drawerParticipant.funnelStage}
+                    onChange={(e) => {
+                      const nextStage = e.target.value as FunnelStage;
+                      handleQuickUpdate(
+                        drawerParticipant,
+                        { funnelStage: nextStage },
+                        nextStage
+                          ? `${drawerParticipant.name} moved to "${nextStage}".`
+                          : `Cleared Funnel Stage for ${drawerParticipant.name}.`
+                      );
+                    }}
+                    className={`px-2.5 py-1.5 rounded-xl text-xs font-bold border cursor-pointer ${funnelBadgeClasses(
+                      drawerParticipant.funnelStage
+                    )}`}
+                  >
+                    {FUNNEL_STAGE_OPTIONS.map((opt) => (
+                      <option key={opt.value || 'untagged'} value={opt.value} className="bg-white text-stone-800">
+                        {opt.label}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                {drawerParticipant.photoAlbumUrl ? (
+                  <a
+                    href={drawerParticipant.photoAlbumUrl}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="px-2.5 py-1.5 rounded-xl bg-indigo-50 hover:bg-indigo-100 text-indigo-700 border border-indigo-200 text-xs font-bold inline-flex items-center gap-1.5"
+                  >
+                    <Camera className="w-3.5 h-3.5" />
+                    <span>Photo Album</span>
+                    <ExternalLink className="w-3 h-3" />
+                  </a>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setPhotoModalTarget(drawerParticipant);
+                      setPhotoUrlDraft('');
+                    }}
+                    className="px-2.5 py-1.5 rounded-xl bg-white hover:bg-stone-100 text-stone-600 border border-dashed border-stone-300 text-xs font-semibold inline-flex items-center gap-1 cursor-pointer"
+                  >
+                    <Link2 className="w-3.5 h-3.5" />
+                    <span>Add Photo Album</span>
+                  </button>
+                )}
+              </div>
+
+              {/* Section 1: Personalized Text Message + Google Voice Launchers */}
+              <div className="space-y-3">
+                <div className="flex items-center justify-between gap-2">
+                  <label className="text-xs font-extrabold uppercase tracking-wider text-stone-700 flex items-center gap-1.5">
+                    <MessageSquare className="w-4 h-4 text-indigo-600" />
+                    <span>1. Message &amp; Google Voice Outreach</span>
+                  </label>
+                  <button
+                    type="button"
+                    onClick={() => handleCopyText(messageDraft, 'message')}
+                    className="text-xs font-bold text-indigo-600 hover:text-indigo-800 inline-flex items-center gap-1 cursor-pointer"
+                  >
+                    {copiedState === 'message' ? (
+                      <>
+                        <Check className="w-3.5 h-3.5 text-emerald-600" />
+                        <span className="text-emerald-700">Copied!</span>
+                      </>
+                    ) : (
+                      <>
+                        <Copy className="w-3.5 h-3.5" />
+                        <span>Copy Message</span>
+                      </>
+                    )}
+                  </button>
+                </div>
+
+                {/* Template Pills */}
+                <div className="flex flex-wrap gap-1.5">
+                  {MESSAGE_TEMPLATES.map((tpl) => (
+                    <button
+                      key={tpl.id}
+                      type="button"
+                      onClick={() => {
+                        setSelectedTemplateId(tpl.id);
+                        setMessageDraft(fillTemplate(tpl.body, drawerParticipant));
+                      }}
+                      className={`px-2.5 py-1 rounded-lg text-[11px] font-semibold border transition-colors cursor-pointer ${
+                        selectedTemplateId === tpl.id
+                          ? 'bg-indigo-600 text-white border-indigo-600'
+                          : 'bg-stone-50 hover:bg-stone-100 text-stone-600 border-stone-200'
+                      }`}
+                    >
+                      {tpl.label}
+                    </button>
+                  ))}
+                </div>
+
+                <textarea
+                  rows={4}
+                  value={messageDraft}
+                  onChange={(e) => setMessageDraft(e.target.value)}
+                  className="w-full p-3 rounded-xl border border-stone-300 text-sm text-stone-800 focus:outline-none focus:ring-2 focus:ring-indigo-500/30"
+                  placeholder="Write your personalized message..."
+                />
+
+                {/* Google Voice Primary Action Buttons */}
+                {toE164Phone(drawerParticipant.phone) ? (
+                  <div className="space-y-2">
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                      <button
+                        type="button"
+                        onClick={() => handleOpenGoogleVoiceText(drawerParticipant)}
+                        className="px-4 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-xs sm:text-sm flex items-center justify-center gap-2 shadow-xs cursor-pointer transition-colors"
+                      >
+                        <MessageSquare className="w-4 h-4" />
+                        <span>Text in Google Voice</span>
+                        <ExternalLink className="w-3.5 h-3.5 opacity-80" />
+                      </button>
+
+                      <a
+                        href={getGoogleVoiceCallUrl(drawerParticipant.phone) || '#'}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        onClick={() => setOutreachChannel('call')}
+                        className="px-4 py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white font-bold text-xs sm:text-sm flex items-center justify-center gap-2 shadow-xs transition-colors"
+                      >
+                        <Phone className="w-4 h-4" />
+                        <span>Call in Google Voice</span>
+                        <ExternalLink className="w-3.5 h-3.5 opacity-80" />
+                      </a>
+                    </div>
+
+                    {/* Handy Secondary Shortcuts (Copy Phone, New GV Message, Native Mobile sms:/tel:) */}
+                    <div className="flex flex-wrap items-center gap-2 pt-0.5">
+                      <button
+                        type="button"
+                        onClick={() => handleCopyText(drawerParticipant.phone, 'phone')}
+                        className="px-2.5 py-1.5 rounded-lg bg-stone-100 hover:bg-stone-200 text-stone-700 text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer"
+                      >
+                        {copiedState === 'phone' ? (
+                          <Check className="w-3.5 h-3.5 text-emerald-600" />
+                        ) : (
+                          <Copy className="w-3.5 h-3.5" />
+                        )}
+                        <span>{copiedState === 'phone' ? 'Phone Copied!' : `Copy ${drawerParticipant.phone}`}</span>
+                      </button>
+
+                      <a
+                        href="https://voice.google.com/u/0/messages"
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="px-2.5 py-1.5 rounded-lg bg-stone-100 hover:bg-stone-200 text-stone-700 text-xs font-semibold inline-flex items-center gap-1"
+                      >
+                        <span>New GV Message</span>
+                        <ExternalLink className="w-3 h-3" />
+                      </a>
+
+                      <a
+                        href={`sms:${toE164Phone(drawerParticipant.phone)}?&body=${encodeURIComponent(messageDraft)}`}
+                        onClick={() => setOutreachChannel('text')}
+                        className="px-2.5 py-1.5 rounded-lg bg-stone-100 hover:bg-stone-200 text-stone-700 text-xs font-semibold inline-flex items-center gap-1 sm:hidden"
+                      >
+                        <span>Mobile SMS</span>
+                      </a>
+
+                      <a
+                        href={`tel:${toE164Phone(drawerParticipant.phone)}`}
+                        onClick={() => setOutreachChannel('call')}
+                        className="px-2.5 py-1.5 rounded-lg bg-stone-100 hover:bg-stone-200 text-stone-700 text-xs font-semibold inline-flex items-center gap-1 sm:hidden"
+                      >
+                        <span>Mobile Call</span>
+                      </a>
+                    </div>
+                  </div>
+                ) : (
+                  <div className="p-3 rounded-xl bg-amber-50 border border-amber-200 text-xs text-amber-900 flex items-center justify-between gap-2">
+                    <span>No 10-digit phone number found in Neon One for this participant.</span>
+                    {drawerParticipant.email && (
+                      <a
+                        href={`mailto:${drawerParticipant.email}?subject=${encodeURIComponent('Checking in from Social Medium Makerspace!')}&body=${encodeURIComponent(messageDraft)}`}
+                        onClick={() => setOutreachChannel('email')}
+                        className="px-3 py-1.5 rounded-lg bg-amber-600 text-white font-bold shrink-0 inline-flex items-center gap-1"
+                      >
+                        <Mail className="w-3.5 h-3.5" />
+                        <span>Email</span>
+                      </a>
+                    )}
+                  </div>
+                )}
+              </div>
+
+              {/* Section 2: Log Outcome & Update Neon One */}
+              <div className="pt-4 border-t border-stone-200 space-y-3">
+                <label className="text-xs font-extrabold uppercase tracking-wider text-stone-700 flex items-center gap-1.5">
+                  <FileText className="w-4 h-4 text-indigo-600" />
+                  <span>2. Log Outreach &amp; Set Lead Outcome</span>
+                </label>
+
+                {/* Channel Selector */}
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <span className="text-xs text-stone-500 font-semibold mr-1">Channel:</span>
+                  {(
+                    [
+                      { id: 'text', label: '💬 Text' },
+                      { id: 'call', label: '📞 Call' },
+                      { id: 'email', label: '✉️ Email' },
+                      { id: 'in_person', label: '🤝 In Person' },
+                    ] as const
+                  ).map((ch) => (
+                    <button
+                      key={ch.id}
+                      type="button"
+                      onClick={() => setOutreachChannel(ch.id)}
+                      className={`px-2.5 py-1 rounded-lg text-xs font-bold border cursor-pointer ${
+                        outreachChannel === ch.id
+                          ? 'bg-stone-900 text-white border-stone-900'
+                          : 'bg-white text-stone-600 border-stone-200 hover:bg-stone-50'
+                      }`}
+                    >
+                      {ch.label}
+                    </button>
+                  ))}
+                </div>
+
+                {/* Staff Notes */}
+                <textarea
+                  rows={2}
+                  value={outreachNote}
+                  onChange={(e) => setOutreachNote(e.target.value)}
+                  placeholder="Optional note (e.g. 'Excited for Thursday Electronics Club', 'Busy until next month', 'Left voicemail')..."
+                  className="w-full p-2.5 rounded-xl border border-stone-300 text-xs sm:text-sm text-stone-800 focus:outline-none focus:ring-2 focus:ring-indigo-500/30"
+                />
+
+                {/* Cold Cooldown Duration Selector */}
+                <div className="flex flex-wrap items-center justify-between gap-2 p-2.5 rounded-xl bg-sky-50/70 border border-sky-200/80">
+                  <span className="text-xs font-semibold text-sky-900">
+                    ❄️ Cold Cooldown Length:
+                  </span>
+                  <div className="flex items-center gap-1">
+                    {[30, 90, 365].map((days) => (
+                      <button
+                        key={days}
+                        type="button"
+                        onClick={() => setCustomCooldownDays(days)}
+                        className={`px-2.5 py-1 rounded-lg text-xs font-bold cursor-pointer transition-colors ${
+                          customCooldownDays === days
+                            ? 'bg-sky-600 text-white shadow-2xs'
+                            : 'bg-white text-sky-800 border border-sky-200 hover:bg-sky-100'
+                        }`}
+                      >
+                        {days}d
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                {/* 1-Click Outcome Buttons */}
+                <div className="grid grid-cols-2 gap-2.5 pt-1">
+                  <button
+                    type="button"
+                    disabled={isSubmittingDrawer}
+                    onClick={() => handleDrawerOutcome('hot')}
+                    className="px-3.5 py-2.5 rounded-xl bg-rose-600 hover:bg-rose-700 text-white font-bold text-xs sm:text-sm flex items-center justify-center gap-1.5 shadow-xs cursor-pointer disabled:opacity-50"
+                  >
+                    <Flame className="w-4 h-4 text-amber-300" />
+                    <span>Mark Hot</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    disabled={isSubmittingDrawer}
+                    onClick={() => handleDrawerOutcome('cold')}
+                    className="px-3.5 py-2.5 rounded-xl bg-sky-600 hover:bg-sky-700 text-white font-bold text-xs sm:text-sm flex items-center justify-center gap-1.5 shadow-xs cursor-pointer disabled:opacity-50"
+                  >
+                    <Snowflake className="w-4 h-4" />
+                    <span>Mark Cold ({customCooldownDays}d)</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    disabled={isSubmittingDrawer}
+                    onClick={() => handleDrawerOutcome('nope')}
+                    className="px-3.5 py-2.5 rounded-xl bg-stone-200 hover:bg-stone-300 text-stone-800 font-bold text-xs sm:text-sm flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-50"
+                  >
+                    <Ban className="w-4 h-4 text-stone-600" />
+                    <span>Mark Nope</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    disabled={isSubmittingDrawer}
+                    onClick={() => handleDrawerOutcome('log_only')}
+                    className="px-3.5 py-2.5 rounded-xl bg-stone-900 hover:bg-stone-800 text-white font-bold text-xs sm:text-sm flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-50"
+                  >
+                    <CheckCircle2 className="w-4 h-4 text-emerald-400" />
+                    <span>Log Attempt Only</span>
+                  </button>
+                </div>
+
+                {/* Graduate / Clear Hot Lead button when viewing an existing Hot Lead */}
+                {drawerParticipant.leadStatus === 'Hot' && (
+                  <button
+                    type="button"
+                    disabled={isSubmittingDrawer}
+                    onClick={() => handleDrawerOutcome('clear_hot')}
+                    className="w-full px-3.5 py-2 rounded-xl bg-emerald-50 hover:bg-emerald-100 text-emerald-800 border border-emerald-200 font-bold text-xs flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-50"
+                  >
+                    <CheckCircle2 className="w-4 h-4" />
+                    <span>
+                      {drawerParticipant.returnedSinceOutreach
+                        ? '🎉 Graduate Returned Hot Lead (Clear Hot Status)'
+                        : 'Clear Hot Lead Status & Log Note'}
+                    </span>
+                  </button>
+                )}
+              </div>
+
+              {/* Section 3: Compact Context (Interests + Recent Outreach) */}
+              {(drawerParticipant.interests.length > 0 || drawerParticipant.recentOutreach.length > 0) && (
+                <div className="pt-4 border-t border-stone-200 space-y-3 text-xs">
+                  {drawerParticipant.interests.length > 0 && (
+                    <div>
+                      <p className="font-bold text-stone-500 uppercase tracking-wider text-[10px] mb-1.5">
+                        Member Interests
+                      </p>
+                      <div className="flex flex-wrap gap-1.5">
+                        {drawerParticipant.interests.map((int) => (
+                          <span
+                            key={int}
+                            className="px-2 py-0.5 rounded-full bg-stone-100 text-stone-700 font-medium"
+                          >
+                            {int}
+                          </span>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+
+                  {drawerParticipant.recentOutreach.length > 0 && (
+                    <div>
+                      <p className="font-bold text-stone-500 uppercase tracking-wider text-[10px] mb-1.5">
+                        Past Outreach Logs ({drawerParticipant.outreachAttemptsCount})
+                      </p>
+                      <div className="space-y-1.5">
+                        {drawerParticipant.recentOutreach.map((log, i) => (
+                          <div
+                            key={`${log.activityId || i}-${log.date}`}
+                            className="p-2.5 rounded-xl bg-stone-50 border border-stone-200/80 space-y-0.5"
+                          >
+                            <div className="flex items-center justify-between gap-2">
+                              <span className="font-bold text-stone-800">{log.subject}</span>
+                              <span className="font-mono text-stone-500">{log.dateFormatted}</span>
+                            </div>
+                            {log.note && <p className="text-stone-600">{log.note}</p>}
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+                </div>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}

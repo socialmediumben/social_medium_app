@@ -33,6 +33,12 @@ export interface MemberProfile {
   softCreditDonations?: number; // Total influenced/soft-credit donations
   volunteerHours?: number;      // Self-reported volunteer/service hours
   giveGetTotal?: number;        // hardCredit + softCredit + (volunteerHours * $10)
+  // Retention Funnel & Outreach Custom Fields (Neon One Fields 126–130)
+  verified?: VerifiedStatus;
+  funnelStage?: FunnelStage;
+  leadStatus?: LeadStatus;
+  outreachCooldownUntil?: string;
+  photoAlbumUrl?: string;
 }
 
 export interface VolunteerSession {
@@ -459,6 +465,147 @@ export interface KioskDisplaySettings {
   showCompanionAppQr: boolean;           // Visitor onboarding QR code in corner
   photoUrls?: string[];                  // Direct or parsed photo image URLs
   updatedAt?: string;
+}
+
+// ==========================================
+// ATTENDANCE REPORTS & MEMBER RETENTION FUNNEL
+// ==========================================
+
+export type VerifiedStatus = 'Known' | 'Unknown';
+
+export type FunnelStage =
+  | ''
+  | 'Nope'
+  | 'Special Interests'
+  | 'Participant'
+  | 'Active'
+  | 'Leader';
+
+export type LeadStatus = '' | 'Hot' | 'Cold';
+
+export type RetentionReportBucket =
+  | 'hot'
+  | 'lmbnt'
+  | 'lqbnt'
+  | 'atbnty'
+  | 'snoozed'
+  | 'nope'
+  | 'active';
+
+export interface RetentionCheckInRecord {
+  activityId?: string;
+  date: string;             // YYYY-MM-DD
+  dateFormatted: string;    // MM-DD-YY
+  subject: string;
+  type: 'space' | 'club';
+}
+
+export interface RetentionOutreachRecord {
+  activityId?: string;
+  date: string;             // YYYY-MM-DD
+  dateFormatted: string;    // MM-DD-YY
+  subject: string;
+  note: string;
+  channel: string;
+  staffName?: string;
+}
+
+export interface RetentionParticipant {
+  accountId: string;
+  firstName: string;
+  lastName: string;
+  preferredName: string;
+  name: string;
+  email: string;
+  phone: string;
+  membershipStatus: string;
+  verified: VerifiedStatus;
+  verifiedRaw: VerifiedStatus | '';
+  funnelStage: FunnelStage;
+  leadStatus: LeadStatus;
+  outreachCooldownUntil: string | null;
+  outreachCooldownFormatted: string;
+  photoAlbumUrl: string;
+  interests: string[];
+  totalCheckIns: number;
+  lastCheckInDate: string | null;
+  lastCheckInDateFormatted: string;
+  lastCheckInSubject: string;
+  lastCheckInType: 'space' | 'club' | null;
+  recentCheckIns: RetentionCheckInRecord[];
+  daysSinceLastCheckIn: number | null;
+  outreachAttemptsCount: number;
+  lastOutreachDate: string | null;
+  lastOutreachDateFormatted: string;
+  lastOutreachSubject: string;
+  lastOutreachNote: string;
+  lastOutreachChannel: string;
+  recentOutreach: RetentionOutreachRecord[];
+  daysSinceLastOutreach: number | null;
+  returnedSinceOutreach: boolean;
+  needsFollowUp: boolean;
+  cooldownActive: boolean;
+  cooldownExpired: boolean;
+  recommendedCooldownDays: number;
+  rollingBucket: RetentionReportBucket;
+  bucket: RetentionReportBucket;
+}
+
+export interface RetentionReportsSummary {
+  totalTracked: number;
+  actionableTotal: number;
+  counts: {
+    hot: number;
+    lmbnt: number;
+    lqbnt: number;
+    atbnty: number;
+    snoozed: number;
+    nope: number;
+    active: number;
+    returnedHot: number;
+    needsFollowUpHot: number;
+    knownInQueues: number;
+    unknownInQueues: number;
+  };
+}
+
+export interface RetentionReportsResponse {
+  success: boolean;
+  cached?: boolean;
+  generatedAt?: string;
+  referenceDate?: string;
+  missingFields?: string[];
+  fieldMeta?: Record<string, any>;
+  summary?: RetentionReportsSummary;
+  participants: RetentionParticipant[];
+  error?: string;
+}
+
+export interface RetentionUpdateInput {
+  accountId: string;
+  verified?: VerifiedStatus | '';
+  funnelStage?: FunnelStage;
+  leadStatus?: LeadStatus;
+  cooldownDays?: number;
+  clearCooldown?: boolean;
+  photoAlbumUrl?: string;
+  logOutreach?: boolean;
+  outreachChannel?: 'text' | 'call' | 'email' | 'in_person' | 'other';
+  outreachNote?: string;
+  staffName?: string;
+  staffSystemUserId?: string;
+  reportSource?: RetentionReportBucket | string;
+}
+
+export interface RetentionUpdateResponse {
+  success: boolean;
+  accountId?: string;
+  updatedFields?: Record<string, any>;
+  outreachCooldownUntil?: string | null;
+  activityId?: string | null;
+  participant?: RetentionParticipant | null;
+  summary?: RetentionReportsSummary | null;
+  error?: string;
 }
 
 

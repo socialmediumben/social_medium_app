@@ -17,6 +17,12 @@ import {
   GiveGetSummary,
   GiveGetServiceCategory,
   KioskDisplaySettings,
+  VerifiedStatus,
+  FunnelStage,
+  LeadStatus,
+  RetentionReportsResponse,
+  RetentionUpdateInput,
+  RetentionUpdateResponse,
 } from './types';
 import { calculateLevelFromXp } from './gamification';
 import { isSandboxAccount, INITIAL_SANDBOX_MEMBER } from './sandbox';
@@ -212,6 +218,11 @@ export async function fetchMemberProfileByAccountId(
     let parsedXp: number | undefined = undefined;
     let parsedBuddyAvatar: string | undefined = undefined;
     let parsedBuddyBucks: number | undefined = undefined;
+    let parsedVerified: VerifiedStatus | undefined = undefined;
+    let parsedFunnelStage: FunnelStage | undefined = undefined;
+    let parsedLeadStatus: LeadStatus | undefined = undefined;
+    let parsedOutreachCooldownUntil: string | undefined = undefined;
+    let parsedPhotoAlbumUrl: string | undefined = undefined;
 
     const customFields: any[] = ind.accountCustomFields || [];
     for (const field of customFields) {
@@ -424,6 +435,48 @@ export async function fetchMemberProfileByAccountId(
           }
         }
       }
+
+      // Retention Custom Fields (Fields 126–130, matched by exact name or ID)
+      const singleOptionText =
+        Array.isArray(field.optionValues) && field.optionValues[0]
+          ? String(field.optionValues[0].name || field.optionValues[0].value || '').trim()
+          : rawVal;
+
+      if (fieldId === '126' || fieldName === 'verified') {
+        const lower = singleOptionText.toLowerCase();
+        if (lower === 'known') parsedVerified = 'Known';
+        else if (lower === 'unknown') parsedVerified = 'Unknown';
+      }
+
+      if (fieldId === '127' || fieldName === 'funnel stage') {
+        const stageMap: Record<string, FunnelStage> = {
+          nope: 'Nope',
+          'special interests': 'Special Interests',
+          participant: 'Participant',
+          active: 'Active',
+          leader: 'Leader',
+        };
+        const matched = stageMap[singleOptionText.toLowerCase()];
+        if (matched) parsedFunnelStage = matched;
+      }
+
+      if (fieldId === '128' || fieldName === 'lead status') {
+        const lower = singleOptionText.toLowerCase();
+        if (lower === 'hot') parsedLeadStatus = 'Hot';
+        else if (lower === 'cold') parsedLeadStatus = 'Cold';
+      }
+
+      if (fieldId === '129' || fieldName === 'outreach cooldown until') {
+        if (rawVal) {
+          parsedOutreachCooldownUntil = rawVal;
+        }
+      }
+
+      if (fieldId === '130' || fieldName === 'photo album url') {
+        if (rawVal) {
+          parsedPhotoAlbumUrl = rawVal;
+        }
+      }
     }
 
     // Determine if constituent is a Neon One System User (Staff access)
@@ -562,6 +615,11 @@ export async function fetchMemberProfileByAccountId(
       levelReward: levelState.reward,
       buddyAvatar: finalBuddyAvatar,
       buddyBucks: finalBuddyBucks,
+      verified: parsedVerified,
+      funnelStage: parsedFunnelStage,
+      leadStatus: parsedLeadStatus,
+      outreachCooldownUntil: parsedOutreachCooldownUntil,
+      photoAlbumUrl: parsedPhotoAlbumUrl,
     };
 
     // Auto-sync Giving Tuesday donations for 1:1 Buddy Bucks in the background
@@ -4148,5 +4206,100 @@ export async function fetchBoardRosterSummary(): Promise<
     return roster;
   } catch (_) {
     return [];
+  }
+}
+
+// ============================================================================
+// Attendance Reports & Member Retention Funnel API Helpers
+// ============================================================================
+
+/**
+ * Fetches live attendance retention reports (Hot Leads, LMBNT, LQBNT, ATBNTY, Snoozed, Nope)
+ * from the Neon Kiosk backend proxy. Results are cached for 5 minutes server-side unless forceRefresh is true.
+ */
+export async function fetchRetentionReports(
+  forceRefresh = false
+): Promise<RetentionReportsResponse> {
+  try {
+    const query = forceRefresh ? '?refresh=true' : '';
+    const res = await fetch(`${NEON_PROXY_URL}/api/retention-reports${query}`, {
+      cache: 'no-store',
+    });
+
+    const data = await res.json().catch(() => null);
+    if (!res.ok || !data?.success) {
+      return {
+        success: false,
+        participants: [],
+        error:
+          data?.error ||
+          (res.status === 404
+            ? 'Retention Reports API not found on backend proxy yet. Deploy the updated neon_kiosk server to Render.'
+            : `Failed to load retention reports (HTTP ${res.status}).`),
+      };
+    }
+
+    return {
+      success: true,
+      cached: Boolean(data.cached),
+      generatedAt: data.generatedAt,
+      referenceDate: data.referenceDate,
+      missingFields: Array.isArray(data.missingFields) ? data.missingFields : [],
+      fieldMeta: data.fieldMeta,
+      summary: data.summary,
+      participants: Array.isArray(data.participants) ? data.participants : [],
+    };
+  } catch (err: any) {
+    return {
+      success: false,
+      participants: [],
+      error: err?.message || 'Unable to connect to Neon Kiosk proxy for retention reports.',
+    };
+  }
+}
+
+/**
+ * Updates a participant's retention custom fields (Verified, Funnel Stage, Lead Status,
+ * Outreach Cooldown Until, Photo Album URL) in Neon One and optionally logs a
+ * Retention Outreach activity.
+ */
+export async function updateRetentionParticipant(
+  input: RetentionUpdateInput
+): Promise<RetentionUpdateResponse> {
+  if (!input.accountId) {
+    return { success: false, error: 'Account ID is required.' };
+  }
+
+  try {
+    const res = await fetch(`${NEON_PROXY_URL}/api/retention-reports/update`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify(input),
+    });
+
+    const data = await res.json().catch(() => null);
+    if (!res.ok || !data?.success) {
+      return {
+        success: false,
+        error: data?.error || `Failed to update retention record (HTTP ${res.status}).`,
+      };
+    }
+
+    return {
+      success: true,
+      accountId: data.accountId,
+      updatedFields: data.updatedFields,
+      outreachCooldownUntil: data.outreachCooldownUntil,
+      activityId: data.activityId,
+      participant: data.participant || null,
+      summary: data.summary || null,
+    };
+  } catch (err: any) {
+    return {
+      success: false,
+      error: err?.message || 'Network error saving retention update.',
+    };
   }
 }
