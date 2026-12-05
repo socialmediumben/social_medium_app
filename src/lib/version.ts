@@ -1,4 +1,4 @@
-export const APP_VERSION = '4.11.0';
+export const APP_VERSION = '5.0.0';
 
 export interface ChangelogRelease {
   version: string;
@@ -9,48 +9,16 @@ export interface ChangelogRelease {
 
 export const CHANGELOG: ChangelogRelease[] = [
   {
-    version: '4.11.0',
+    version: '5.0.0',
     date: '2026-12-05',
-    title: 'Minor Safety Filtering & Outreach Guardrails in Retention Reports & Contacts',
+    title: 'Staff Operations 5.0: Retention Reports, Full Contacts Directory & Google Voice Outreach',
     changes: [
-      'Neon One "Minor" Field Integration (Field 85): Auto-discovers and displays each account\'s Minor status (Yes / No / Unknown / Untagged) across both Retention Reports and Contacts, with an inline dropdown to verify and update status directly in Neon One.',
-      'Safe-by-Default Minor Filter: Retention Reports now default to "Hide Minors" so staff do not accidentally text or call minors directly. Includes quick filter options for Hide Minors, Adults Only (Minor = No), All Ages, Minors Only, and Minor Unknown/Blank.',
-      'Reach Out Drawer Safety Lock: Opening the Reach Out drawer on a Minor account displays a prominent warning banner and locks Google Voice Text/Call buttons unless staff explicitly confirm they are contacting a parent or guardian.',
-    ],
-  },
-  {
-    version: '4.10.0',
-    date: '2026-12-05',
-    title: 'Staff Operations: Renamed "Retention Reports" & New Full "Contacts" Directory Tab',
-    changes: [
-      'Renamed to Retention Reports (/staff?tab=retention): Renamed the Attendance Reports widget and tab to "Retention Reports" across Staff Operations (with backwards-compatible support for ?tab=attendance).',
-      'New Contacts Tab (/staff?tab=contacts): Added a dedicated Contacts directory under Staff Operations displaying the full list of all Neon One Individual Accounts (active makers, retention queues, snoozed/nope, and never-checked-in contacts) with 50-per-page pagination.',
-      'Full Retention Feature Parity on Contacts: Every contact row includes 1-click Known/Unknown verification, inline Funnel Stage updates, editable Staff Notes + Pinned Note, Photo Album URL, expandable Check-Ins & Recent Staff Activities, and the Google Voice Reach Out Drawer.',
-      'Directory Filters & Sorting: Filter Contacts by Verified status, Funnel Stage, or Retention Status (Hot Leads, Active, LMBNT, LQBNT, ATBNTY, Cold/Snoozed, Nope, Never Checked In) and sort by Name (A–Z), Recent Check-In, Most Check-Ins, or Recent Staff Activity.',
-    ],
-  },
-  {
-    version: '4.9.0',
-    date: '2026-12-05',
-    title: 'Attendance Reports: Staff Notes, Recent Staff Activities & Personal Mail-Merge Templates',
-    changes: [
-      'Recent Staff Activities Context: Every participant row and Reach Out drawer now displays recent non-check-in, non-app Neon One activities (excluding Check-Ins, Store Self-Checkout, Volunteer Service, and Tool Certification logs) so staff can see recent team touchpoints before reaching out.',
-      'Editable Staff Notes & Pinned Note Display: Auto-discovers Neon One Custom Field "Staff Notes" (Field 131) with 1-click inline/drawer editing and displays any native Neon One Pinned Note alongside it.',
-      'Per-Staff Personal Mail-Merge Templates: Added a "My Templates" editor so every staff member can customize, add, delete, or reset their own private message templates (synced across devices via cloud storage) starting from shared defaults.',
-      'Dynamic {StaffName} & {Interests} Merge Tags: Templates now support {FirstName}, {StaffName} (automatically using the signed-in staff member\'s Preferred Name), {LastCheckIn}, {LastDate}, and {Interests}.',
-      'Complete Activity Audit Trail: All outreach actions and lead outcome changes — including drawer outcomes (Hot, Cold, Nope, Log Attempt, Clear Hot) and inline Un-snooze / Restore / Nope actions — automatically log a completed Retention Outreach Activity in Neon One.',
-    ],
-  },
-  {
-    version: '4.8.0',
-    date: '2026-12-05',
-    title: 'Attendance Reports & Member Retention Funnel (Staff Operations)',
-    changes: [
-      'New Attendance Reports Tab (/staff?tab=attendance): Added a dedicated Member Retention workflow inside Staff Operations powered by live Neon One Space & Club Check-Ins.',
-      'Priority Retention Queues: Organized participants into strict rolling check-in queues — 🔥 Hot Leads (Priority 0 with 🎉 Returned! and 14d+ Follow-Up callouts), LMBNT (31–60d), LQBNT (91–180d), ATBNTY (366+d), and a ❄️ Snoozed / Nope audit view.',
-      'Neon One Custom Field Integration: Auto-discovers and syncs Verified (Known/Unknown), Funnel Stage (Nope / Special Interests / Participant / Active / Leader), Lead Status (Hot / Cold), Outreach Cooldown Until (+30d / +90d / +365d), and Photo Album URL.',
-      'Fast Inline Triage Controls: Toggle Known/Unknown in 1 click, update Funnel Stage inline, open or attach a member Google Photos album link, and expand any row to inspect their last 5 check-ins and outreach history.',
-      'Google Voice Outreach Drawer: Includes editable personalized text templates ({FirstName}, {LastCheckIn}, {LastDate}), 1-click Text & Call in Google Voice deep links with automatic clipboard copy, and 1-click Hot / Cold / Nope / Log Attempt outcomes that write directly to Neon One activities.',
+      'New Retention Reports Tab (/staff?tab=retention): Dedicated Member Retention funnel powered by live Neon One Space & Club Check-Ins, organized into priority rolling queues — 🔥 Hot Leads (with 🎉 Returned! and 14d+ Follow-Up callouts), LMBNT (31–60d), LQBNT (91–180d), ATBNTY (366+d), and a ❄️ Snoozed / Nope audit view.',
+      'New Full Contacts Directory Tab (/staff?tab=contacts): Searchable, filterable, paginated directory of every Neon One Individual Account (active makers, retention queues, snoozed/nope, and never-checked-in contacts) with sorting by Name, Recent Check-In, Most Check-Ins, or Recent Staff Activity.',
+      'Neon One Custom Field Auto-Discovery & Inline Controls: Syncs Verified (Known/Unknown), Funnel Stage (Nope / Special Interests / Participant / Active / Leader), Lead Status (Hot / Cold), Outreach Cooldown Until (+30d / +90d / +365d), Photo Album URL, editable Staff Notes (Field 131), native Pinned Note, and Minor status (Field 85).',
+      'Minor Safety Filtering & Guardrails: Retention Reports default to "Hide Minors" so staff never accidentally contact a minor directly, rows highlight Minor accounts clearly with an inline Minor selector, and the Reach Out drawer locks Google Voice buttons on Minor accounts unless parent/guardian contact is explicitly confirmed.',
+      'Recent Staff Activities Context: Displays recent non-check-in, non-app Neon One activities (excluding Check-Ins, Store Self-Checkout, Volunteer Service, and Tool Certifications) right inside rows and the Reach Out drawer so staff see team touchpoints before reaching out.',
+      'Google Voice Outreach Drawer & Personal Mail-Merge Templates: Each staff member gets their own private, cloud-synced "My Templates" editor starting from shared defaults, supporting {FirstName}, {StaffName} (using Preferred Name), {LastCheckIn}, {LastDate}, and {Interests}, with 1-click Google Voice Text/Call deep links and automatic Neon One Activity logging on every outreach attempt and lead outcome.',
     ],
   },
   {
