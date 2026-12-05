@@ -70,8 +70,32 @@ type VerifiedFilter = 'Known' | 'Unknown' | 'All';
 type FunnelFilter = 'All' | 'Untagged' | 'Special Interests' | 'Participant' | 'Active' | 'Leader' | 'Nope';
 type ContactsStatusFilter = 'all' | 'hot' | 'new' | 'active_checked_in' | 'lmbnt' | 'lqbnt' | 'atbnty' | 'snoozed' | 'nope' | 'never_checked_in';
 type MinorFilter = 'exclude_minors' | 'adults_only' | 'all' | 'minors_only' | 'minor_unknown';
-type ContactsSortKey = 'name' | 'recent_checkin' | 'most_checkins' | 'recent_activity';
+type OutreachRecencyFilter = 'all' | 'hide_7d' | 'hide_14d' | 'hide_30d' | 'never' | 'contacted';
+type ListSortKey = 'default' | 'name' | 'outreach_oldest' | 'outreach_newest' | 'recent_checkin' | 'most_checkins';
 type OutreachChannel = 'text' | 'call' | 'email' | 'in_person';
+
+/**
+ * Returns the most recent reach-out date (YYYY-MM-DD) across both Retention Outreach
+ * logs and general Neon Staff Activities (e.g. texts/calls logged by other staff).
+ */
+function getLastReachOutDate(p: RetentionParticipant): string | null {
+  const a = p.lastOutreachDate || '';
+  const b = p.lastActivityDate || '';
+  if (!a && !b) return null;
+  if (a && !b) return a;
+  if (!a && b) return b;
+  return a >= b ? a : b;
+}
+
+function getDaysSinceISO(isoDate: string | null): number | null {
+  if (!isoDate) return null;
+  const match = isoDate.match(/^(\d{4})-(\d{2})-(\d{2})/);
+  if (!match) return null;
+  const now = new Date();
+  const todayUtc = Date.UTC(now.getFullYear(), now.getMonth(), now.getDate());
+  const targetUtc = Date.UTC(Number(match[1]), Number(match[2]) - 1, Number(match[3]));
+  return Math.max(0, Math.round((todayUtc - targetUtc) / 86400000));
+}
 
 const CONTACTS_PAGE_SIZE = 50;
 
@@ -270,8 +294,9 @@ export function StaffAttendanceReportsTab({
   );
   const [funnelFilter, setFunnelFilter] = useState<FunnelFilter>('All');
   const [specialInterestFilter, setSpecialInterestFilter] = useState<string>('All');
+  const [outreachRecencyFilter, setOutreachRecencyFilter] = useState<OutreachRecencyFilter>('all');
   const [contactsStatusFilter, setContactsStatusFilter] = useState<ContactsStatusFilter>('all');
-  const [contactsSort, setContactsSort] = useState<ContactsSortKey>('name');
+  const [listSort, setListSort] = useState<ListSortKey>(isContactsMode ? 'name' : 'default');
   const [currentPage, setCurrentPage] = useState<number>(1);
   const [searchQuery, setSearchQuery] = useState<string>('');
   const [minorOutreachConfirmed, setMinorOutreachConfirmed] = useState<boolean>(false);
@@ -454,7 +479,7 @@ export function StaffAttendanceReportsTab({
   // Reset pagination whenever filters/search/sort change
   useEffect(() => {
     setCurrentPage(1);
-  }, [verifiedFilter, minorFilter, funnelFilter, specialInterestFilter, contactsStatusFilter, contactsSort, searchQuery, activeQueue]);
+  }, [verifiedFilter, minorFilter, funnelFilter, specialInterestFilter, outreachRecencyFilter, contactsStatusFilter, listSort, searchQuery, activeQueue]);
 
   // Helper to apply an updated participant from server response into local state
   const applyServerUpdate = useCallback(
@@ -898,6 +923,15 @@ export function StaffAttendanceReportsTab({
           return false;
         }
       }
+      if (outreachRecencyFilter !== 'all') {
+        const lastReachOut = getLastReachOutDate(p);
+        const daysSince = getDaysSinceISO(lastReachOut);
+        if (outreachRecencyFilter === 'never' && lastReachOut !== null) return false;
+        if (outreachRecencyFilter === 'contacted' && lastReachOut === null) return false;
+        if (outreachRecencyFilter === 'hide_7d' && daysSince !== null && daysSince <= 7) return false;
+        if (outreachRecencyFilter === 'hide_14d' && daysSince !== null && daysSince <= 14) return false;
+        if (outreachRecencyFilter === 'hide_30d' && daysSince !== null && daysSince <= 30) return false;
+      }
       if (q) {
         const haystack = [
           p.name,
@@ -922,23 +956,33 @@ export function StaffAttendanceReportsTab({
       return true;
     });
 
-    if (!isContactsMode) return filtered;
+    if (listSort === 'default') return filtered;
 
     return [...filtered].sort((a, b) => {
-      if (contactsSort === 'recent_checkin') {
+      if (listSort === 'outreach_oldest') {
+        // Never reached out first, then oldest last reach-out date ascending
+        const ad = getLastReachOutDate(a);
+        const bd = getLastReachOutDate(b);
+        if (!ad && bd) return -1;
+        if (ad && !bd) return 1;
+        if (ad && bd && ad !== bd) return ad.localeCompare(bd);
+      } else if (listSort === 'outreach_newest') {
+        // Most recent reach-out date first, never reached out at bottom
+        const ad = getLastReachOutDate(a);
+        const bd = getLastReachOutDate(b);
+        if (ad && !bd) return -1;
+        if (!ad && bd) return 1;
+        if (ad && bd && ad !== bd) return bd.localeCompare(ad);
+      } else if (listSort === 'recent_checkin') {
         const ad = a.lastCheckInDate || '';
         const bd = b.lastCheckInDate || '';
         if (ad !== bd) return bd.localeCompare(ad);
-      } else if (contactsSort === 'most_checkins') {
+      } else if (listSort === 'most_checkins') {
         if (a.totalCheckIns !== b.totalCheckIns) return b.totalCheckIns - a.totalCheckIns;
-      } else if (contactsSort === 'recent_activity') {
-        const ad = a.lastActivityDate || a.lastOutreachDate || '';
-        const bd = b.lastActivityDate || b.lastOutreachDate || '';
-        if (ad !== bd) return bd.localeCompare(ad);
       }
       return a.name.localeCompare(b.name);
     });
-  }, [queueParticipants, verifiedFilter, funnelFilter, specialInterestFilter, searchQuery, isContactsMode, contactsSort]);
+  }, [queueParticipants, verifiedFilter, funnelFilter, specialInterestFilter, outreachRecencyFilter, searchQuery, listSort]);
 
   const totalPages = isContactsMode
     ? Math.max(1, Math.ceil(filteredParticipants.length / CONTACTS_PAGE_SIZE))
@@ -1382,39 +1426,57 @@ export function StaffAttendanceReportsTab({
               </select>
             )}
 
-            {isContactsMode && (
-              <>
-                <select
-                  aria-label="Filter by Retention Status"
-                  value={contactsStatusFilter}
-                  onChange={(e) => setContactsStatusFilter(e.target.value as ContactsStatusFilter)}
-                  className="px-3 py-2 rounded-xl border border-stone-200 bg-white text-xs font-semibold text-stone-700 focus:outline-none focus:ring-2 focus:ring-teal-500/30 cursor-pointer"
-                >
-                  <option value="all">Status: All Accounts</option>
-                  <option value="hot">🔥 Hot Leads</option>
-                  <option value="new">✨ New (First Visit ≤30d)</option>
-                  <option value="active_checked_in">✅ Active (Returning)</option>
-                  <option value="lmbnt">📅 Month (31–60d)</option>
-                  <option value="lqbnt">📆 Quarter (91–180d)</option>
-                  <option value="atbnty">🕰️ Year (366+d)</option>
-                  <option value="snoozed">❄️ Cold / Snoozed</option>
-                  <option value="nope">🚫 Nope</option>
-                  <option value="never_checked_in">Never Checked In</option>
-                </select>
+            <select
+              aria-label="Filter by Recent Reach Out"
+              value={outreachRecencyFilter}
+              onChange={(e) => setOutreachRecencyFilter(e.target.value as OutreachRecencyFilter)}
+              className={`px-3 py-2 rounded-xl border text-xs font-semibold focus:outline-none focus:ring-2 cursor-pointer ${
+                outreachRecencyFilter !== 'all'
+                  ? 'border-indigo-300 bg-indigo-50 text-indigo-900 font-bold focus:ring-indigo-500/30'
+                  : 'border-stone-200 bg-white text-stone-700 focus:ring-indigo-500/30'
+              }`}
+            >
+              <option value="all">Reach Out: Anyone</option>
+              <option value="hide_7d">Hide Contacted ≤7d</option>
+              <option value="hide_14d">Hide Contacted ≤14d</option>
+              <option value="hide_30d">Hide Contacted ≤30d</option>
+              <option value="never">Never Reached Out</option>
+              <option value="contacted">Already Reached Out</option>
+            </select>
 
-                <select
-                  aria-label="Sort Contacts"
-                  value={contactsSort}
-                  onChange={(e) => setContactsSort(e.target.value as ContactsSortKey)}
-                  className="px-3 py-2 rounded-xl border border-stone-200 bg-white text-xs font-semibold text-stone-700 focus:outline-none focus:ring-2 focus:ring-teal-500/30 cursor-pointer"
-                >
-                  <option value="name">Sort: Name (A–Z)</option>
-                  <option value="recent_checkin">Sort: Recent Check-In</option>
-                  <option value="most_checkins">Sort: Most Check-Ins</option>
-                  <option value="recent_activity">Sort: Recent Activity</option>
-                </select>
-              </>
+            {isContactsMode && (
+              <select
+                aria-label="Filter by Retention Status"
+                value={contactsStatusFilter}
+                onChange={(e) => setContactsStatusFilter(e.target.value as ContactsStatusFilter)}
+                className="px-3 py-2 rounded-xl border border-stone-200 bg-white text-xs font-semibold text-stone-700 focus:outline-none focus:ring-2 focus:ring-teal-500/30 cursor-pointer"
+              >
+                <option value="all">Status: All Accounts</option>
+                <option value="hot">🔥 Hot Leads</option>
+                <option value="new">✨ New (First Visit ≤30d)</option>
+                <option value="active_checked_in">✅ Active (Returning)</option>
+                <option value="lmbnt">📅 Month (31–60d)</option>
+                <option value="lqbnt">📆 Quarter (91–180d)</option>
+                <option value="atbnty">🕰️ Year (366+d)</option>
+                <option value="snoozed">❄️ Cold / Snoozed</option>
+                <option value="nope">🚫 Nope</option>
+                <option value="never_checked_in">Never Checked In</option>
+              </select>
             )}
+
+            <select
+              aria-label="Sort List"
+              value={listSort}
+              onChange={(e) => setListSort(e.target.value as ListSortKey)}
+              className="px-3 py-2 rounded-xl border border-stone-200 bg-white text-xs font-semibold text-stone-700 focus:outline-none focus:ring-2 focus:ring-indigo-500/30 cursor-pointer"
+            >
+              {!isContactsMode && <option value="default">Sort: Queue Default</option>}
+              <option value="outreach_oldest">Sort: Never / Oldest Reach Out</option>
+              <option value="outreach_newest">Sort: Most Recent Reach Out</option>
+              <option value="recent_checkin">Sort: Recent Check-In</option>
+              {isContactsMode && <option value="most_checkins">Sort: Most Check-Ins</option>}
+              <option value="name">Sort: Name (A–Z)</option>
+            </select>
           </div>
 
           <div className="relative flex-1 lg:max-w-xs">

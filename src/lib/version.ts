@@ -1,4 +1,4 @@
-export const APP_VERSION = '5.2.0';
+export const APP_VERSION = '5.3.0';
 
 export interface ChangelogRelease {
   version: string;
@@ -8,6 +8,15 @@ export interface ChangelogRelease {
 }
 
 export const CHANGELOG: ChangelogRelease[] = [
+  {
+    version: '5.3.0',
+    date: '2026-12-05',
+    title: 'Reach-Out Recency Filtering & Last Contact Date Sorting',
+    changes: [
+      'Recent Reach-Out Filter: Added a "Reach Out" filter dropdown across both Retention Reports and Contacts to filter out people contacted within the last 7, 14, or 30 days, or focus exclusively on "Never Reached Out" or "Already Reached Out" participants (evaluating both Retention Outreach logs and general Neon Staff Activities).',
+      'Sort by Last Reach-Out Date: Added sorting controls to both Retention Reports and Contacts so staff can sort by "Never / Oldest Reach Out", "Most Recent Reach Out", "Recent Check-In", or "Name (A–Z)".',
+    ],
+  },
   {
     version: '5.2.0',
     date: '2026-12-05',
