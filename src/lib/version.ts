@@ -1,4 +1,4 @@
-export const APP_VERSION = '5.9.3';
+export const APP_VERSION = '5.9.4';
 
 export interface ChangelogRelease {
   version: string;
@@ -8,6 +8,15 @@ export interface ChangelogRelease {
 }
 
 export const CHANGELOG: ChangelogRelease[] = [
+  {
+    version: '5.9.4',
+    date: '2026-12-06',
+    title: 'Guaranteed Mutual First-Time Buddy Bubble Sync Across Both Neon Accounts',
+    changes: [
+      'Server-Enforced Mutual Buddy Bubble Pairing: POST /api/buddy-bubble/:accountId now automatically detects any buddy added to an account for the first time (including migrated buddies) and reciprocally writes the pairing into both Neon One accounts\' "Buddy Bubble" field (Field 133) and live reporting cache.',
+      'Instant Inbound Pickup on Friend\'s Device: BuddyBubbleView now refreshes from Neon One whenever a member closes their Buddy Pass QR modal or returns to the tab, so mutual pairings appear right away on both phones.',
+    ],
+  },
   {
     version: '5.9.3',
     date: '2026-12-06',

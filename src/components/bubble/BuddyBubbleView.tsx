@@ -102,7 +102,19 @@ export const BuddyBubbleView: React.FC<BuddyBubbleViewProps> = ({
     });
   };
 
-  // Sync state with local updates & Neon refresh
+  // Sync state with local updates & Neon refresh (including live pickup of mutual inbound pairings)
+  const syncFromNeon = React.useCallback(() => {
+    if (!accountId) return;
+    const latestLocal = loadBuddyBubble(accountId);
+    const latestGroups = loadUserCustomBubbles(accountId);
+    refreshBuddyProfiles(accountId, latestLocal).then((refreshed) => {
+      setBuddies(refreshed);
+    });
+    refreshCustomBubbles(accountId, latestGroups).then((refreshedGroups) => {
+      setCustomBubbles(refreshedGroups);
+    });
+  }, [accountId]);
+
   useEffect(() => {
     if (!accountId) return;
 
@@ -112,13 +124,8 @@ export const BuddyBubbleView: React.FC<BuddyBubbleViewProps> = ({
     const initialGroups = loadUserCustomBubbles(accountId);
     setCustomBubbles(initialGroups);
 
-    // Background refresh for buddies & custom bubbles
-    refreshBuddyProfiles(accountId, initialList).then((refreshed) => {
-      setBuddies(refreshed);
-    });
-    refreshCustomBubbles(accountId, initialGroups).then((refreshedGroups) => {
-      setCustomBubbles(refreshedGroups);
-    });
+    // Background refresh for buddies & custom bubbles from Neon One
+    syncFromNeon();
 
     const handleBubbleUpdate = (e: any) => {
       if (e?.detail?.buddies) {
@@ -136,13 +143,26 @@ export const BuddyBubbleView: React.FC<BuddyBubbleViewProps> = ({
       }
     };
 
+    const handleWindowFocus = () => {
+      syncFromNeon();
+    };
+    const handleVisibilityChange = () => {
+      if (document.visibilityState === 'visible') {
+        syncFromNeon();
+      }
+    };
+
     window.addEventListener('sm_buddy_bubble_updated', handleBubbleUpdate);
     window.addEventListener('sm_custom_bubbles_updated', handleCustomBubblesUpdate);
+    window.addEventListener('focus', handleWindowFocus);
+    document.addEventListener('visibilitychange', handleVisibilityChange);
     return () => {
       window.removeEventListener('sm_buddy_bubble_updated', handleBubbleUpdate);
       window.removeEventListener('sm_custom_bubbles_updated', handleCustomBubblesUpdate);
+      window.removeEventListener('focus', handleWindowFocus);
+      document.removeEventListener('visibilitychange', handleVisibilityChange);
     };
-  }, [accountId]);
+  }, [accountId, syncFromNeon]);
 
   // Handle incoming initialAddBuddy
   useEffect(() => {
@@ -917,7 +937,11 @@ export const BuddyBubbleView: React.FC<BuddyBubbleViewProps> = ({
       {/* 1. Share My Buddy Pass (Personal) */}
       <BuddyPassModal
         isOpen={isPassModalOpen}
-        onClose={() => setIsPassModalOpen(false)}
+        onClose={() => {
+          setIsPassModalOpen(false);
+          // Immediately check Neon One in case a friend just scanned our Buddy Pass QR!
+          syncFromNeon();
+        }}
         member={member}
       />
 
