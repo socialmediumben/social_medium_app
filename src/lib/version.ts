@@ -1,4 +1,4 @@
-export const APP_VERSION = '5.9.2';
+export const APP_VERSION = '5.9.3';
 
 export interface ChangelogRelease {
   version: string;
@@ -8,6 +8,14 @@ export interface ChangelogRelease {
 }
 
 export const CHANGELOG: ChangelogRelease[] = [
+  {
+    version: '5.9.3',
+    date: '2026-12-06',
+    title: 'Full-Width Unobstructed Search Bar Across All Reporting Tabs',
+    changes: [
+      'Fixed Truncated Report Search Bar: Moved the search input onto its own full-width top row inside the Filter/Sort card across Retention Reports, Outreach Reports, and Contacts so filter dropdowns can never squeeze or truncate what you type.',
+    ],
+  },
   {
     version: '5.9.2',
     date: '2026-12-06',
