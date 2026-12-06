@@ -2,6 +2,7 @@ import { MemberProfile, VolunteerSession, GiveGetSummary, BuddyBubbleMember, Cus
 
 export const SANDBOX_ACCOUNT_ID = 'sandbox-demo';
 export const SANDBOX_TAP_CARD = 'DEMO-2026';
+export const SANDBOX_CERT_REQUESTS_STORAGE_KEY = 'sm_sandbox_certification_requests';
 
 /**
  * Checks whether a given account ID or card number belongs to the Sandbox Demo.
@@ -243,6 +244,32 @@ export const INITIAL_SANDBOX_CERTIFICATION_REQUESTS: CertificationRequest[] = [
   },
 ];
 
+const SANDBOX_CERT_REQUEST_IDS = new Set(
+  INITIAL_SANDBOX_CERTIFICATION_REQUESTS.map((r) => r.id.toLowerCase())
+);
+
+/**
+ * Checks whether a certification request is seeded/test data belonging to Sandbox Demo mode.
+ */
+export function isSandboxCertificationRequest(
+  req: Partial<CertificationRequest> | null | undefined
+): boolean {
+  if (!req) return false;
+  const id = String(req.id || '').trim().toLowerCase();
+  const accountId = String(req.accountId || '').trim().toLowerCase();
+  const email = String(req.memberEmail || '').trim().toLowerCase();
+
+  return (
+    SANDBOX_CERT_REQUEST_IDS.has(id) ||
+    id.startsWith('cert_req_demo_') ||
+    isSandboxAccount(req.accountId) ||
+    isSandboxAccount(req.tapCard) ||
+    accountId.startsWith('demo-buddy-') ||
+    email.endsWith('@demo-maker.com') ||
+    email.endsWith('@demo-partner.com')
+  );
+}
+
 /**
  * Rich pristine member profile for interactive business demonstrations.
  */
@@ -362,7 +389,7 @@ export function initSandboxSession(): MemberProfile {
         JSON.stringify(INITIAL_SANDBOX_CUSTOM_BUBBLES)
       );
       localStorage.setItem(
-        'sm_certification_requests',
+        SANDBOX_CERT_REQUESTS_STORAGE_KEY,
         JSON.stringify(INITIAL_SANDBOX_CERTIFICATION_REQUESTS)
       );
     } catch (_) {}

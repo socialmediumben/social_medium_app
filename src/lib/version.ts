@@ -1,4 +1,4 @@
-export const APP_VERSION = '5.8.0';
+export const APP_VERSION = '5.8.1';
 
 export interface ChangelogRelease {
   version: string;
@@ -8,6 +8,16 @@ export interface ChangelogRelease {
 }
 
 export const CHANGELOG: ChangelogRelease[] = [
+  {
+    version: '5.8.1',
+    date: '2026-12-06',
+    title: 'Isolate Demo Certification Requests Strictly to Sandbox Demo Mode',
+    changes: [
+      'Removed Demo Cert Requests from Live App: Seeded test certification requests (Alex Rivera, Sam Chen, Jordan Taylor) now only load inside Sandbox Demo mode and never fall back into or overwrite the real Staff Operations Cert Requests queue.',
+      'Separate Sandbox Storage & Auto-Cleanup: Moved demo certification requests to an isolated sandbox storage key (sm_sandbox_certification_requests), automatically purged any previously cached demo requests from live browser storage, and prevented demo requests from syncing to Neon cloud settings or calling Neon CRM on approval.',
+      'Clean Mode Transitions: Exiting Sandbox Demo mode, logging into a live member account, or ending developer impersonation now immediately refreshes certification request counts and clears sandbox flags.',
+    ],
+  },
   {
     version: '5.8.0',
     date: '2026-12-05',

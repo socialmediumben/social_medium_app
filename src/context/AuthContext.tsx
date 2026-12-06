@@ -179,11 +179,16 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
   const loginWithProfile = (profile: MemberProfile) => {
     const primaryId = profile.tapCard || profile.accountId || null;
+    const isProfileSandbox =
+      isSandboxAccount(profile.accountId) || isSandboxAccount(profile.tapCard);
     setActiveCardId(primaryId);
     setMember(profile);
     setLoginError(null);
     setIsLoading(false);
     try {
+      if (!isProfileSandbox) {
+        localStorage.removeItem('sm_is_sandbox');
+      }
       if (profile.accountId) {
         localStorage.setItem('sm_active_account_id', profile.accountId);
         localStorage.setItem(`sm_profile_${profile.accountId}`, JSON.stringify(profile));
@@ -191,6 +196,9 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       if (profile.tapCard) {
         localStorage.setItem('sm_active_tap_card', profile.tapCard);
         localStorage.setItem(`sm_profile_${profile.tapCard}`, JSON.stringify(profile));
+      }
+      if (typeof window !== 'undefined') {
+        window.dispatchEvent(new CustomEvent('sm_cert_requests_updated'));
       }
     } catch (_) {}
 
@@ -208,6 +216,9 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     setMember(sandboxMember);
     setLoginError(null);
     setIsLoading(false);
+    if (typeof window !== 'undefined') {
+      window.dispatchEvent(new CustomEvent('sm_cert_requests_updated'));
+    }
   };
 
   const resetSandbox = () => {
@@ -269,6 +280,9 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     setOriginalDevMember(null);
     setOriginalDevCardId(null);
     setIsImpersonating(false);
+    if (typeof window !== 'undefined') {
+      window.dispatchEvent(new CustomEvent('sm_cert_requests_updated'));
+    }
   };
 
   const impersonateUser = async (target: MemberProfile | string): Promise<boolean> => {
@@ -331,6 +345,13 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   };
 
   const stopImpersonating = () => {
+    const returningToLive =
+      !originalDevMember ||
+      (!isSandboxAccount(originalDevMember.accountId) &&
+        !isSandboxAccount(originalDevMember.tapCard));
+    if (returningToLive) {
+      clearSandboxData();
+    }
     if (originalDevMember) {
       loginWithProfile(originalDevMember);
     }
@@ -343,6 +364,9 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       localStorage.removeItem('sm_impersonation_target');
       localStorage.setItem('sm_app_mode', 'developer');
       localStorage.setItem('sm_dev_mode', 'true');
+      if (typeof window !== 'undefined') {
+        window.dispatchEvent(new CustomEvent('sm_cert_requests_updated'));
+      }
     } catch (_) {}
   };
 

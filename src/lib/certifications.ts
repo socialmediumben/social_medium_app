@@ -1,7 +1,15 @@
 'use client';
 
-import { CertificationRequest, CertificationRequestStatus } from './types';
-import { INITIAL_SANDBOX_CERTIFICATION_REQUESTS, isSandboxAccount } from './sandbox';
+import { CertificationRequest } from './types';
+import {
+  INITIAL_SANDBOX_CERTIFICATION_REQUESTS,
+  SANDBOX_ACCOUNT_ID,
+  SANDBOX_TAP_CARD,
+  SANDBOX_CERT_REQUESTS_STORAGE_KEY,
+  isSandboxAccount,
+  isSandboxSession,
+  isSandboxCertificationRequest,
+} from './sandbox';
 import {
   fetchGlobalAppSettings,
   updateGlobalAppSettings,
@@ -12,10 +20,28 @@ import {
 const CERT_REQUESTS_STORAGE_KEY = 'sm_certification_requests';
 
 /**
- * Loads all certification requests from localStorage, falling back to initial demo seeds.
+ * Loads all certification requests from localStorage.
+ * - In Sandbox Demo mode: reads isolated sandbox storage and falls back to demo seeds.
+ * - In the live app: reads live storage, strips any leaked demo entries, and defaults to [].
  */
 export function loadCertificationRequests(): CertificationRequest[] {
   if (typeof window === 'undefined') {
+    return [];
+  }
+
+  if (isSandboxSession()) {
+    try {
+      const raw = localStorage.getItem(SANDBOX_CERT_REQUESTS_STORAGE_KEY);
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        if (Array.isArray(parsed)) {
+          return parsed;
+        }
+      }
+    } catch (err) {
+      console.warn('[Certifications] Failed to parse sandbox certification requests:', err);
+    }
+
     return [...INITIAL_SANDBOX_CERTIFICATION_REQUESTS];
   }
 
@@ -24,34 +50,52 @@ export function loadCertificationRequests(): CertificationRequest[] {
     if (raw) {
       const parsed = JSON.parse(raw);
       if (Array.isArray(parsed)) {
-        return parsed;
+        const cleaned = parsed.filter((r) => !isSandboxCertificationRequest(r));
+        if (cleaned.length !== parsed.length) {
+          // Automatically purge previously leaked demo seed records from live browser storage
+          localStorage.setItem(CERT_REQUESTS_STORAGE_KEY, JSON.stringify(cleaned));
+        }
+        return cleaned;
       }
     }
   } catch (err) {
     console.warn('[Certifications] Failed to parse local certification requests:', err);
   }
 
-  // Fallback to initial seeds
-  return [...INITIAL_SANDBOX_CERTIFICATION_REQUESTS];
+  return [];
 }
 
 /**
  * Persists certification requests to localStorage, notifies reactive listeners,
- * and background-syncs to the Neon cloud settings proxy.
+ * and (in live mode only) background-syncs to the Neon cloud settings proxy.
  */
-export function saveCertificationRequests(requests: CertificationRequest[]): void {
+export function saveCertificationRequests(
+  requests: CertificationRequest[],
+  options?: { skipCloudSync?: boolean }
+): void {
   if (typeof window === 'undefined') return;
 
   try {
-    localStorage.setItem(CERT_REQUESTS_STORAGE_KEY, JSON.stringify(requests));
+    if (isSandboxSession()) {
+      localStorage.setItem(SANDBOX_CERT_REQUESTS_STORAGE_KEY, JSON.stringify(requests));
+      window.dispatchEvent(
+        new CustomEvent('sm_cert_requests_updated', { detail: requests })
+      );
+      return;
+    }
+
+    const liveRequests = requests.filter((r) => !isSandboxCertificationRequest(r));
+    localStorage.setItem(CERT_REQUESTS_STORAGE_KEY, JSON.stringify(liveRequests));
     window.dispatchEvent(
-      new CustomEvent('sm_cert_requests_updated', { detail: requests })
+      new CustomEvent('sm_cert_requests_updated', { detail: liveRequests })
     );
 
-    // Sync to global app settings proxy in background
-    updateGlobalAppSettings({ certificationRequests: requests }).catch((err) => {
-      console.warn('[Certifications] Background cloud sync notice:', err);
-    });
+    if (!options?.skipCloudSync) {
+      // Sync to global app settings proxy in background
+      updateGlobalAppSettings({ certificationRequests: liveRequests }).catch((err) => {
+        console.warn('[Certifications] Background cloud sync notice:', err);
+      });
+    }
   } catch (err) {
     console.error('[Certifications] Failed saving certification requests:', err);
   }
@@ -60,14 +104,25 @@ export function saveCertificationRequests(requests: CertificationRequest[]): voi
 /**
  * Cloud refresh: fetches live certification requests from Neon cloud settings proxy
  * and merges any new or updated requests into local storage.
+ * In Sandbox Demo mode, stays strictly local and never reads/writes cloud settings.
  */
 export async function refreshCertificationRequests(): Promise<CertificationRequest[]> {
   const current = loadCertificationRequests();
 
+  if (isSandboxSession()) {
+    return current;
+  }
+
   try {
     const settings = await fetchGlobalAppSettings();
     if (settings && Array.isArray(settings.certificationRequests)) {
-      const cloudRequests: CertificationRequest[] = settings.certificationRequests;
+      const rawCloudRequests: CertificationRequest[] = settings.certificationRequests;
+      const hadPollutedCloudData = rawCloudRequests.some((r) =>
+        isSandboxCertificationRequest(r)
+      );
+      const cloudRequests = rawCloudRequests.filter(
+        (r) => !isSandboxCertificationRequest(r)
+      );
 
       // Merge: cloud updates win if reviewedAt is newer or new ID
       const mergedMap = new Map<string, CertificationRequest>();
@@ -92,7 +147,16 @@ export async function refreshCertificationRequests(): Promise<CertificationReque
         (a, b) => new Date(b.requestedAt).getTime() - new Date(a.requestedAt).getTime()
       );
 
-      saveCertificationRequests(mergedList);
+      const hasLocalUnsyncedChanges =
+        mergedList.length !== cloudRequests.length ||
+        mergedList.some((m) => {
+          const cloudMatch = cloudRequests.find((c) => c.id === m.id);
+          return !cloudMatch || cloudMatch.status !== m.status || cloudMatch.reviewedAt !== m.reviewedAt;
+        });
+
+      saveCertificationRequests(mergedList, {
+        skipCloudSync: !hadPollutedCloudData && !hasLocalUnsyncedChanges,
+      });
       return mergedList;
     }
   } catch (err) {
@@ -204,6 +268,31 @@ export async function approveCertificationRequest(
 
   current[index] = updatedReq;
   saveCertificationRequests(current);
+
+  // In Sandbox Demo mode or for demo requests, update local sandbox profile only and never call real Neon CRM
+  if (isSandboxSession() || isSandboxCertificationRequest(req)) {
+    if (typeof window !== 'undefined' && isSandboxAccount(req.accountId)) {
+      try {
+        const profileKey = `sm_profile_${SANDBOX_ACCOUNT_ID}`;
+        const rawProfile = localStorage.getItem(profileKey);
+        if (rawProfile) {
+          const parsed = JSON.parse(rawProfile);
+          const existingCerts: string[] = Array.isArray(parsed.certifications)
+            ? parsed.certifications
+            : [];
+          const cleanCert = updatedReq.certificationString;
+          if (!existingCerts.some((c) => c.toLowerCase() === cleanCert.toLowerCase())) {
+            parsed.certifications = [...existingCerts, cleanCert];
+            localStorage.setItem(profileKey, JSON.stringify(parsed));
+            localStorage.setItem(`sm_profile_${SANDBOX_TAP_CARD}`, JSON.stringify(parsed));
+          }
+        }
+      } catch (err) {
+        console.warn('[Certifications] Error updating sandbox profile certifications:', err);
+      }
+    }
+    return { success: true, request: updatedReq };
+  }
 
   // 1. Grant Certification to Member Account
   try {

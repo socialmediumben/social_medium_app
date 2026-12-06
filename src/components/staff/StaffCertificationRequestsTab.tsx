@@ -27,6 +27,7 @@ import {
   rejectCertificationRequest,
 } from '@/lib/certifications';
 import { BuddyAvatarBadge } from '@/components/buddy/BuddyAvatarBadge';
+import { useAuth } from '@/context/AuthContext';
 
 interface StaffCertificationRequestsTabProps {
   staffMember: MemberProfile | null | undefined;
@@ -35,6 +36,7 @@ interface StaffCertificationRequestsTabProps {
 export function StaffCertificationRequestsTab({
   staffMember,
 }: StaffCertificationRequestsTabProps) {
+  const { isSandboxMode } = useAuth();
   const toolsDict = (SMCertifications.TOOLS || {}) as Record<string, any>;
 
   const [requests, setRequests] = useState<CertificationRequest[]>(() =>
@@ -55,12 +57,13 @@ export function StaffCertificationRequestsTab({
 
   // Sync state with local events and cloud
   useEffect(() => {
+    setRequests(loadCertificationRequests());
     const handleUpdate = () => {
       setRequests(loadCertificationRequests());
     };
     window.addEventListener('sm_cert_requests_updated', handleUpdate);
 
-    // Initial background cloud refresh
+    // Initial background cloud refresh (live mode only; sandbox stays local)
     refreshCertificationRequests().then((refreshed) => {
       setRequests(refreshed);
     });
@@ -68,14 +71,18 @@ export function StaffCertificationRequestsTab({
     return () => {
       window.removeEventListener('sm_cert_requests_updated', handleUpdate);
     };
-  }, []);
+  }, [isSandboxMode]);
 
   const handleManualRefresh = async () => {
     setIsRefreshing(true);
     try {
       const refreshed = await refreshCertificationRequests();
       setRequests(refreshed);
-      setActionToast('Certification requests synchronized with Neon cloud.');
+      setActionToast(
+        isSandboxMode
+          ? 'Demo certification requests refreshed (Sandbox Demo mode).'
+          : 'Certification requests synchronized with Neon cloud.'
+      );
       setTimeout(() => setActionToast(null), 3000);
     } finally {
       setIsRefreshing(false);
@@ -100,7 +107,9 @@ export function StaffCertificationRequestsTab({
         );
         if (res.success) {
           setActionToast(
-            `Approved ${request.toolName} certification for ${request.memberName}! Added to Neon CRM.`
+            isSandboxMode
+              ? `Approved ${request.toolName} certification for ${request.memberName}! (Demo mode — no Neon CRM changes made.)`
+              : `Approved ${request.toolName} certification for ${request.memberName}! Added to Neon CRM.`
           );
         }
       } else {

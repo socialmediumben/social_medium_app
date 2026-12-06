@@ -19,7 +19,10 @@ import { StaffDashboardTab } from '@/components/staff/StaffDashboardTab';
 import { StaffActivityTab } from '@/components/staff/StaffActivityTab';
 import { StaffCertificationRequestsTab } from '@/components/staff/StaffCertificationRequestsTab';
 import { StaffAttendanceReportsTab } from '@/components/staff/StaffAttendanceReportsTab';
-import { getPendingCertificationRequestsCount } from '@/lib/certifications';
+import {
+  getPendingCertificationRequestsCount,
+  refreshCertificationRequests,
+} from '@/lib/certifications';
 
 type StaffTabKey = 'dashboard' | 'retention' | 'outreach' | 'contacts' | 'activity' | 'cert-requests';
 
@@ -36,7 +39,7 @@ function StaffPageContent() {
   const searchParams = useSearchParams();
   const router = useRouter();
   const { isStaffMode, canAccessStaff, setMode } = useDevMode();
-  const { member } = useAuth();
+  const { member, isSandboxMode } = useAuth();
 
   const tabParam = searchParams.get('tab');
   const [activeTab, setActiveTab] = useState<StaffTabKey>(() => resolveTabParam(tabParam));
@@ -51,6 +54,9 @@ function StaffPageContent() {
 
   useEffect(() => {
     setPendingCertCount(getPendingCertificationRequestsCount());
+    refreshCertificationRequests().then(() => {
+      setPendingCertCount(getPendingCertificationRequestsCount());
+    });
     const handleUpdate = () => {
       setPendingCertCount(getPendingCertificationRequestsCount());
     };
@@ -58,7 +64,7 @@ function StaffPageContent() {
     return () => {
       window.removeEventListener('sm_cert_requests_updated', handleUpdate);
     };
-  }, []);
+  }, [isSandboxMode, member?.accountId]);
 
   const handleTabChange = (newTab: StaffTabKey) => {
     setActiveTab(newTab);
