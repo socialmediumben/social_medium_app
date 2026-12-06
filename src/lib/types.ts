@@ -617,6 +617,43 @@ export interface OutreachEventRegistrationsBucket {
   registrants: OutreachEventRegistrant[];
 }
 
+export type OutreachClubGroupKey = 'checked_in_today' | 'club_member' | 'last_month' | 'ever';
+
+export interface OutreachClubAccountRecord {
+  accountId: string;
+  checkedInToday: boolean;
+  isActiveClubMember: boolean;
+  membershipLevelId: string | null;
+  membershipLevelName: string;
+  membershipTermStart: string | null;
+  membershipTermEnd: string | null;
+  membershipTermEndFormatted: string;
+  clubCheckInCount: number;
+  lastClubCheckInDate: string | null;
+  lastClubCheckInDateFormatted: string;
+  daysSinceLastClubCheckIn: number | null;
+  group: OutreachClubGroupKey;
+}
+
+export interface OutreachClubMembershipLevelRef {
+  id: string;
+  name: string;
+}
+
+export interface OutreachClubBucket {
+  id: string;
+  name: string;
+  checkInSubjects: string[];
+  membershipLevels: OutreachClubMembershipLevelRef[];
+  todayCount: number;
+  activeMemberCount: number;
+  memberNotTodayCount: number;
+  lastMonthCount: number;
+  everCount: number;
+  totalUniqueAccounts: number;
+  records: OutreachClubAccountRecord[];
+}
+
 export interface RetentionParticipant {
   accountId: string;
   firstName: string;

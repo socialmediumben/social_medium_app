@@ -137,7 +137,7 @@ function StaffPageContent() {
               : activeTab === 'retention'
               ? 'Work through rolling check-in retention queues, track Hot/Cold leads, and reach out via Google Voice.'
               : activeTab === 'outreach'
-              ? 'Find community members by Neon Event sign-ups, Interests & Special Interests to invite them to upcoming workshops and events.'
+              ? 'Find community members by Neon Event sign-ups, Interests & Special Interests, or run the grouped Club Report.'
               : activeTab === 'contacts'
               ? 'Browse and search every Neon One contact with check-ins, staff notes, recent activities, and Google Voice outreach.'
               : activeTab === 'activity'

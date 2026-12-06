@@ -34,6 +34,7 @@ import {
   SecretBubbleMutationResponse,
   OutreachEventOption,
   OutreachEventRegistrationsBucket,
+  OutreachClubBucket,
 } from './types';
 import { calculateLevelFromXp } from './gamification';
 import { isSandboxAccount, INITIAL_SANDBOX_MEMBER } from './sandbox';
@@ -4737,6 +4738,45 @@ export async function fetchOutreachEventRegistrations(
       success: false,
       events: {},
       error: err?.message || 'Network error fetching event registrations.',
+    };
+  }
+}
+
+/**
+ * Fetches all Clubs (combining Neon Club Check-In activities and active Neon Club Memberships)
+ * grouped into Checked In Today, Active Club Members (not checked in today), Last 30 Days, and Ever.
+ */
+export async function fetchOutreachClubs(
+  forceRefresh = false
+): Promise<{
+  success: boolean;
+  referenceDate?: string;
+  clubs: OutreachClubBucket[];
+  error?: string;
+}> {
+  try {
+    const res = await fetch(
+      `${NEON_PROXY_URL}/api/outreach/clubs${forceRefresh ? '?refresh=true' : ''}`,
+      { cache: 'no-store' }
+    );
+    const data = await res.json().catch(() => null);
+    if (!res.ok || !data?.success) {
+      return {
+        success: false,
+        clubs: [],
+        error: data?.error || `Failed to load Neon club report data (HTTP ${res.status}).`,
+      };
+    }
+    return {
+      success: true,
+      referenceDate: data.referenceDate || undefined,
+      clubs: Array.isArray(data.clubs) ? data.clubs : [],
+    };
+  } catch (err: any) {
+    return {
+      success: false,
+      clubs: [],
+      error: err?.message || 'Network error fetching Neon club report data.',
     };
   }
 }

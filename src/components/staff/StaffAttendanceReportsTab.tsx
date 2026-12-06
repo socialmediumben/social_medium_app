@@ -50,6 +50,7 @@ import {
   Tag,
   Ticket,
   Layers,
+  Award,
 } from 'lucide-react';
 import {
   MemberProfile,
@@ -64,6 +65,9 @@ import {
   SecretBubbleConnection,
   OutreachEventOption,
   OutreachEventRegistrationsBucket,
+  OutreachClubBucket,
+  OutreachClubGroupKey,
+  OutreachClubAccountRecord,
 } from '@/lib/types';
 import { SecretBubbleModal } from './SecretBubbleModal';
 import { BulkEditParticipantsModal, BulkEditTab } from './BulkEditParticipantsModal';
@@ -77,11 +81,12 @@ import {
   addSpecialInterestOption,
   fetchOutreachEvents,
   fetchOutreachEventRegistrations,
+  fetchOutreachClubs,
   NEON_INTEREST_OPTIONS,
 } from '@/lib/neon';
 
 type QueueTab = 'hot' | 'new' | 'lmbnt' | 'lqbnt' | 'atbnty';
-type OutreachReportTab = 'interests';
+type OutreachReportTab = 'interests' | 'clubs';
 type InterestMatchMode = 'any' | 'all';
 type VerifiedFilter = 'Known' | 'Unknown' | 'All';
 type FunnelFilter = 'All' | 'Untagged' | 'Special Interests' | 'Participant' | 'Active' | 'Leader' | 'Nope';
@@ -95,6 +100,9 @@ type ListSortKey =
   | 'outreach_newest'
   | 'recent_checkin'
   | 'most_checkins'
+  | 'club_recent'
+  | 'club_most'
+  | 'club_az'
   | 'interests_most'
   | 'interests_az';
 type OutreachChannel = 'text' | 'call' | 'email' | 'in_person';
@@ -211,6 +219,12 @@ function minorBadgeClasses(minor: MinorStatus): string {
 
 const DEFAULT_MESSAGE_TEMPLATES: RetentionMessageTemplate[] = [
   {
+    id: 'outreach-club-invite',
+    label: 'Club Check-In / Invite (Club Report)',
+    buckets: ['club'],
+    body: "Hey {FirstName}! It's {StaffName} from Social Medium Makerspace 👋 We'd love to see you at {Club} soon — let me know if you have any questions or want details on our next meetup!",
+  },
+  {
     id: 'outreach-event-invite',
     label: 'Event / Workshop Invite (Outreach)',
     buckets: ['outreach'],
@@ -261,7 +275,80 @@ const MERGE_TAGS = [
   { tag: '{LastDate}', desc: 'Date of last check-in (MM-DD-YY)' },
   { tag: '{Interests}', desc: "Member's Neon interests" },
   { tag: '{Events}', desc: 'Matched Neon event(s) in Outreach Reports' },
+  { tag: '{Club}', desc: 'Selected club(s) in Club Report' },
 ];
+
+const CLUB_GROUP_DEFS: Array<{
+  key: OutreachClubGroupKey;
+  title: string;
+  shortLabel: string;
+  description: string;
+  headerBg: string;
+  headerBorder: string;
+  badgeBg: string;
+  accentText: string;
+}> = [
+  {
+    key: 'checked_in_today',
+    title: 'Checked In Today',
+    shortLabel: 'Checked In Today',
+    description: 'Everyone who checked in for this club today.',
+    headerBg: 'bg-emerald-50/90',
+    headerBorder: 'border-emerald-300',
+    badgeBg: 'bg-emerald-600 text-white',
+    accentText: 'text-emerald-950',
+  },
+  {
+    key: 'club_member',
+    title: 'Club Members (Not Checked In Today)',
+    shortLabel: 'Club Members',
+    description: 'Actively signed up for this club membership in Neon One, but has not checked in today.',
+    headerBg: 'bg-cyan-50/90',
+    headerBorder: 'border-cyan-300',
+    badgeBg: 'bg-cyan-600 text-white',
+    accentText: 'text-cyan-950',
+  },
+  {
+    key: 'last_month',
+    title: 'Checked In Last Month (Not Today)',
+    shortLabel: 'Last 30 Days',
+    description: 'Checked in to this club within the past 30 days (not today).',
+    headerBg: 'bg-amber-50/90',
+    headerBorder: 'border-amber-300',
+    badgeBg: 'bg-amber-600 text-white',
+    accentText: 'text-amber-950',
+  },
+  {
+    key: 'ever',
+    title: 'Checked In Ever (Not Today)',
+    shortLabel: 'Earlier (31+d)',
+    description: 'Checked in to this club previously (more than 30 days ago, not today).',
+    headerBg: 'bg-purple-50/80',
+    headerBorder: 'border-purple-200',
+    badgeBg: 'bg-purple-600 text-white',
+    accentText: 'text-purple-950',
+  },
+];
+
+const CLUB_GROUP_PRIORITY: Record<OutreachClubGroupKey, number> = {
+  checked_in_today: 0,
+  club_member: 1,
+  last_month: 2,
+  ever: 3,
+};
+
+interface AggregatedAccountClubMatch {
+  accountId: string;
+  group: OutreachClubGroupKey;
+  clubs: Array<OutreachClubAccountRecord & { clubId: string; clubName: string }>;
+  totalClubCheckIns: number;
+  lastClubCheckInDate: string | null;
+  lastClubCheckInDateFormatted: string;
+  daysSinceLastClubCheckIn: number | null;
+  primaryClubName: string;
+  isActiveClubMember: boolean;
+  checkedInToday: boolean;
+}
 
 const FUNNEL_STAGE_OPTIONS: Array<{ value: FunnelStage; label: string }> = [
   { value: '', label: 'Untagged' },
@@ -301,7 +388,8 @@ function fillTemplate(
   p: RetentionParticipant,
   staffFirstName: string,
   matchedInterestsOverride?: string[],
-  matchedEventsOverride?: string[]
+  matchedEventsOverride?: string[],
+  matchedClubsOverride?: string[]
 ): string {
   const firstName = (p.preferredName || p.firstName || p.name.split(' ')[0] || 'friend').trim();
   const lastCheckIn = p.lastCheckInSubject
@@ -318,11 +406,17 @@ function fillTemplate(
     matchedEventsOverride && matchedEventsOverride.length > 0
       ? matchedEventsOverride.slice(0, 2).join(' & ')
       : lastCheckIn;
+  const clubsLabel =
+    matchedClubsOverride && matchedClubsOverride.length > 0
+      ? matchedClubsOverride.slice(0, 2).join(' & ')
+      : lastCheckIn;
   const interests =
     combinedInterests.length > 0
       ? combinedInterests.slice(0, 3).join(', ')
       : matchedEventsOverride && matchedEventsOverride.length > 0
       ? matchedEventsOverride.slice(0, 2).join(' & ')
+      : matchedClubsOverride && matchedClubsOverride.length > 0
+      ? matchedClubsOverride.slice(0, 2).join(' & ')
       : 'making cool stuff';
 
   return templateBody
@@ -331,15 +425,25 @@ function fillTemplate(
     .replace(/\{LastCheckIn\}/g, lastCheckIn)
     .replace(/\{LastDate\}/g, lastDate)
     .replace(/\{Interests\}/g, interests)
-    .replace(/\{Events\}/g, eventsLabel);
+    .replace(/\{Events\}/g, eventsLabel)
+    .replace(/\{Club\}/g, clubsLabel);
 }
 
 function getDefaultTemplateForParticipant(
   p: RetentionParticipant,
   templates: RetentionMessageTemplate[],
-  isOutreachMode = false
+  isOutreachMode = false,
+  isClubReport = false
 ): RetentionMessageTemplate {
   const list = templates.length > 0 ? templates : DEFAULT_MESSAGE_TEMPLATES;
+  if (isOutreachMode && isClubReport) {
+    return (
+      list.find((t) => t.id === 'outreach-club-invite') ||
+      list.find((t) => t.buckets?.includes('club')) ||
+      list.find((t) => t.id === 'outreach-event-invite') ||
+      list[0]
+    );
+  }
   if (isOutreachMode) {
     return (
       list.find((t) => t.id === 'outreach-event-invite') ||
@@ -425,6 +529,17 @@ export function StaffAttendanceReportsTab({
     Record<string, OutreachEventRegistrationsBucket>
   >({});
   const [isLoadingEventRegistrations, setIsLoadingEventRegistrations] = useState<boolean>(false);
+  // Club Report State (Outreach Reports -> Club Report)
+  const [outreachClubs, setOutreachClubs] = useState<OutreachClubBucket[]>([]);
+  const [isLoadingOutreachClubs, setIsLoadingOutreachClubs] = useState<boolean>(false);
+  const [outreachClubsError, setOutreachClubsError] = useState<string | null>(null);
+  const [selectedOutreachClubIds, setSelectedOutreachClubIds] = useState<string[]>([]);
+  const [isClubDropdownOpen, setIsClubDropdownOpen] = useState<boolean>(false);
+  const [clubDropdownSearch, setClubDropdownSearch] = useState<string>('');
+  const [collapsedClubGroups, setCollapsedClubGroups] = useState<
+    Partial<Record<OutreachClubGroupKey, boolean>>
+  >({});
+  const isClubReportActive = isOutreachMode && activeOutreachReport === 'clubs';
   const [verifiedFilter, setVerifiedFilter] = useState<VerifiedFilter>(
     isContactsMode || isOutreachMode ? 'All' : 'Known'
   );
@@ -709,6 +824,34 @@ export function StaffAttendanceReportsTab({
     }
   }, [isOutreachMode, loadOutreachEventsList]);
 
+  // Load Neon One clubs (check-ins + active club memberships) when in Outreach Reports mode
+  const loadOutreachClubsList = useCallback(
+    async (forceRefresh = false) => {
+      if (!isOutreachMode) return;
+      setIsLoadingOutreachClubs(true);
+      setOutreachClubsError(null);
+      try {
+        const res = await fetchOutreachClubs(forceRefresh);
+        if (res.success) {
+          setOutreachClubs(res.clubs || []);
+        } else {
+          setOutreachClubsError(res.error || 'Failed to load club report data.');
+        }
+      } catch (err: any) {
+        setOutreachClubsError(err?.message || 'Unexpected error loading club report data.');
+      } finally {
+        setIsLoadingOutreachClubs(false);
+      }
+    },
+    [isOutreachMode]
+  );
+
+  useEffect(() => {
+    if (isOutreachMode && activeOutreachReport === 'clubs' && outreachClubs.length === 0 && !isLoadingOutreachClubs) {
+      loadOutreachClubsList(false);
+    }
+  }, [isOutreachMode, activeOutreachReport, outreachClubs.length, isLoadingOutreachClubs, loadOutreachClubsList]);
+
   // Lazily fetch registrations for any newly-selected Neon event IDs
   useEffect(() => {
     if (!isOutreachMode || selectedOutreachEventIds.length === 0) return;
@@ -773,6 +916,75 @@ export function StaffAttendanceReportsTab({
     [selectedOutreachEventIds, eventRegistrationsById, eventAttendanceFilter, outreachEventsById]
   );
 
+  const outreachClubsById = useMemo(() => {
+    const map = new Map<string, OutreachClubBucket>();
+    for (const club of outreachClubs) {
+      map.set(club.id, club);
+    }
+    return map;
+  }, [outreachClubs]);
+
+  const filteredDropdownClubs = useMemo(() => {
+    const q = clubDropdownSearch.trim().toLowerCase();
+    if (!q) return outreachClubs;
+    return outreachClubs.filter((club) =>
+      `${club.name} ${club.checkInSubjects.join(' ')} ${club.membershipLevels.map((m) => m.name).join(' ')}`
+        .toLowerCase()
+        .includes(q)
+    );
+  }, [outreachClubs, clubDropdownSearch]);
+
+  // Aggregate per-account club matches across selected club(s) (deduplicated into highest-priority group)
+  const clubMatchesByAccountId = useMemo(() => {
+    const map = new Map<string, AggregatedAccountClubMatch>();
+    if (!isClubReportActive || selectedOutreachClubIds.length === 0) return map;
+
+    for (const clubId of selectedOutreachClubIds) {
+      const club = outreachClubsById.get(clubId);
+      if (!club) continue;
+
+      for (const rec of club.records) {
+        const existing = map.get(rec.accountId);
+        const item = { ...rec, clubId: club.id, clubName: club.name };
+        if (!existing) {
+          map.set(rec.accountId, {
+            accountId: rec.accountId,
+            group: rec.group,
+            clubs: [item],
+            totalClubCheckIns: rec.clubCheckInCount,
+            lastClubCheckInDate: rec.lastClubCheckInDate,
+            lastClubCheckInDateFormatted: rec.lastClubCheckInDateFormatted,
+            daysSinceLastClubCheckIn: rec.daysSinceLastClubCheckIn,
+            primaryClubName: club.name,
+            isActiveClubMember: rec.isActiveClubMember,
+            checkedInToday: rec.checkedInToday,
+          });
+        } else {
+          existing.clubs.push(item);
+          existing.totalClubCheckIns += rec.clubCheckInCount;
+          existing.isActiveClubMember = existing.isActiveClubMember || rec.isActiveClubMember;
+          existing.checkedInToday = existing.checkedInToday || rec.checkedInToday;
+          if (CLUB_GROUP_PRIORITY[rec.group] < CLUB_GROUP_PRIORITY[existing.group]) {
+            existing.group = rec.group;
+          }
+          if (
+            rec.lastClubCheckInDate &&
+            (!existing.lastClubCheckInDate || rec.lastClubCheckInDate > existing.lastClubCheckInDate)
+          ) {
+            existing.lastClubCheckInDate = rec.lastClubCheckInDate;
+            existing.lastClubCheckInDateFormatted = rec.lastClubCheckInDateFormatted;
+            existing.daysSinceLastClubCheckIn = rec.daysSinceLastClubCheckIn;
+          }
+          if (club.name.localeCompare(existing.primaryClubName) < 0) {
+            existing.primaryClubName = club.name;
+          }
+        }
+      }
+    }
+
+    return map;
+  }, [isClubReportActive, selectedOutreachClubIds, outreachClubsById]);
+
   // Reset pagination whenever filters/search/sort change
   useEffect(() => {
     setCurrentPage(1);
@@ -786,9 +998,11 @@ export function StaffAttendanceReportsTab({
     filterInterestMatchMode,
     outreachRecencyFilter,
     contactsStatusFilter,
+    activeOutreachReport,
     selectedOutreachInterests,
     interestMatchMode,
     selectedOutreachEventIds,
+    selectedOutreachClubIds,
     eventMatchMode,
     eventAttendanceFilter,
     outreachCombineMode,
@@ -957,9 +1171,14 @@ export function StaffAttendanceReportsTab({
 
   // Open Outreach Drawer for a participant
   const openDrawer = (participant: RetentionParticipant) => {
-    const defaultTpl = getDefaultTemplateForParticipant(participant, templates, isOutreachMode);
+    const defaultTpl = getDefaultTemplateForParticipant(
+      participant,
+      templates,
+      isOutreachMode,
+      isClubReportActive
+    );
     const matchedInterests =
-      isOutreachMode && selectedOutreachInterests.length > 0
+      isOutreachMode && !isClubReportActive && selectedOutreachInterests.length > 0
         ? [
             ...(participant.specialInterests || []),
             ...(participant.interests || []),
@@ -972,13 +1191,27 @@ export function StaffAttendanceReportsTab({
           })
         : undefined;
     const matchedEvents =
-      isOutreachMode && selectedOutreachEventIds.length > 0
+      isOutreachMode && !isClubReportActive && selectedOutreachEventIds.length > 0
         ? getMatchedEventsForAccount(participant.accountId).map((m) => m.eventName)
+        : undefined;
+    const matchedClubs =
+      isClubReportActive && selectedOutreachClubIds.length > 0
+        ? clubMatchesByAccountId.get(participant.accountId)?.clubs.map((c) => c.clubName) ||
+          selectedOutreachClubIds
+            .map((id) => outreachClubsById.get(id)?.name)
+            .filter((n): n is string => Boolean(n))
         : undefined;
     setDrawerParticipantId(participant.accountId);
     setSelectedTemplateId(defaultTpl.id);
     setMessageDraft(
-      fillTemplate(defaultTpl.body, participant, staffFirstName, matchedInterests, matchedEvents)
+      fillTemplate(
+        defaultTpl.body,
+        participant,
+        staffFirstName,
+        matchedInterests,
+        matchedEvents,
+        matchedClubs
+      )
     );
     setDrawerStaffNotesDraft(participant.staffNotes || '');
     setOutreachChannel(participant.phone ? 'text' : 'email');
@@ -1067,11 +1300,11 @@ export function StaffAttendanceReportsTab({
     []
   );
 
-  // Clear row selection when switching retention queues
+  // Clear row selection when switching retention queues or outreach report tabs
   useEffect(() => {
     setSelectedAccountIds([]);
     setLastSelectedAccountId(null);
-  }, [activeQueue]);
+  }, [activeQueue, activeOutreachReport]);
 
   const selectedIdSet = useMemo(() => new Set(selectedAccountIds), [selectedAccountIds]);
 
@@ -1256,7 +1489,9 @@ export function StaffAttendanceReportsTab({
         staffName: staffDisplayName,
         staffSystemUserId,
         reportSource: isOutreachMode
-          ? selectedOutreachEventIds.length > 0 && selectedOutreachInterests.length > 0
+          ? isClubReportActive
+            ? 'outreach_clubs'
+            : selectedOutreachEventIds.length > 0 && selectedOutreachInterests.length > 0
             ? 'outreach_combined'
             : selectedOutreachEventIds.length > 0
             ? 'outreach_events'
@@ -1415,9 +1650,71 @@ export function StaffAttendanceReportsTab({
     return combinedInterestOptions.filter((opt) => opt.name.toLowerCase().includes(q));
   }, [combinedInterestOptions, interestDropdownSearch]);
 
-  // Participants in the currently selected queue (or unified Outreach Events & Interests match, or full Contacts directory)
+  // Compute live per-club counts excluding Nope (and respecting active Minor filter) for the Club picker & quick-pick cards
+  const clubOptionStatsById = useMemo(() => {
+    const allowedIds = new Set(
+      ageFilteredParticipants
+        .filter((p) => p.funnelStage !== 'Nope')
+        .map((p) => p.accountId)
+    );
+    const map = new Map<
+      string,
+      {
+        todayCount: number;
+        memberNotTodayCount: number;
+        lastMonthCount: number;
+        everCount: number;
+        total: number;
+      }
+    >();
+    for (const club of outreachClubs) {
+      let todayCount = 0;
+      let memberNotTodayCount = 0;
+      let lastMonthCount = 0;
+      let everCount = 0;
+      for (const rec of club.records) {
+        if (!allowedIds.has(rec.accountId)) continue;
+        if (rec.group === 'checked_in_today') todayCount++;
+        else if (rec.group === 'club_member') memberNotTodayCount++;
+        else if (rec.group === 'last_month') lastMonthCount++;
+        else everCount++;
+      }
+      map.set(club.id, {
+        todayCount,
+        memberNotTodayCount,
+        lastMonthCount,
+        everCount,
+        total: todayCount + memberNotTodayCount + lastMonthCount + everCount,
+      });
+    }
+    return map;
+  }, [outreachClubs, ageFilteredParticipants]);
+
+  // Count how many non-Nope Minors belong to the selected club(s) when currently hidden by Minor filter
+  const hiddenClubMinorsCount = useMemo(() => {
+    if (!isClubReportActive || selectedOutreachClubIds.length === 0) return 0;
+    if (minorFilter !== 'exclude_minors' && minorFilter !== 'adults_only') return 0;
+    let count = 0;
+    for (const p of participants) {
+      if (p.funnelStage === 'Nope') continue;
+      if (!p.isMinor) continue;
+      if (clubMatchesByAccountId.has(p.accountId)) count++;
+    }
+    return count;
+  }, [isClubReportActive, selectedOutreachClubIds, minorFilter, participants, clubMatchesByAccountId]);
+
+  // Participants in the currently selected queue (or unified Outreach Events & Interests / Club Report, or full Contacts directory)
   const queueParticipants = useMemo(() => {
     if (isOutreachMode) {
+      if (activeOutreachReport === 'clubs') {
+        if (selectedOutreachClubIds.length === 0) return [];
+        return ageFilteredParticipants.filter((p) => {
+          // Always exclude Nope accounts from Club Report
+          if (p.funnelStage === 'Nope') return false;
+          return clubMatchesByAccountId.has(p.accountId);
+        });
+      }
+
       const hasInterests = selectedOutreachInterests.length > 0;
       const hasEvents = selectedOutreachEventIds.length > 0;
       if (!hasInterests && !hasEvents) return [];
@@ -1471,6 +1768,9 @@ export function StaffAttendanceReportsTab({
   }, [
     ageFilteredParticipants,
     isOutreachMode,
+    activeOutreachReport,
+    selectedOutreachClubIds,
+    clubMatchesByAccountId,
     selectedOutreachInterests,
     interestMatchMode,
     selectedOutreachEventIds,
@@ -1615,6 +1915,10 @@ export function StaffAttendanceReportsTab({
           ...(p.buddyBubble?.buddies || []).map((b) => b.name),
           ...(p.buddyBubble?.customBubbles || []).map((g) => g.name),
           ...(p.secretBubble || []).flatMap((c) => [c.name, c.label, c.note || '']),
+          ...(clubMatchesByAccountId.get(p.accountId)?.clubs || []).flatMap((c) => [
+            c.clubName,
+            c.membershipLevelName || '',
+          ]),
         ]
           .join(' ')
           .toLowerCase();
@@ -1640,6 +1944,23 @@ export function StaffAttendanceReportsTab({
         if (ad && !bd) return -1;
         if (!ad && bd) return 1;
         if (ad && bd && ad !== bd) return bd.localeCompare(ad);
+      } else if (listSort === 'club_recent') {
+        const ad = clubMatchesByAccountId.get(a.accountId)?.lastClubCheckInDate || '';
+        const bd = clubMatchesByAccountId.get(b.accountId)?.lastClubCheckInDate || '';
+        if (ad !== bd) return bd.localeCompare(ad);
+      } else if (listSort === 'club_most') {
+        const ac = clubMatchesByAccountId.get(a.accountId)?.totalClubCheckIns || 0;
+        const bc = clubMatchesByAccountId.get(b.accountId)?.totalClubCheckIns || 0;
+        if (ac !== bc) return bc - ac;
+      } else if (listSort === 'club_az') {
+        const ac = clubMatchesByAccountId.get(a.accountId)?.primaryClubName || '';
+        const bc = clubMatchesByAccountId.get(b.accountId)?.primaryClubName || '';
+        if (ac && !bc) return -1;
+        if (!ac && bc) return 1;
+        if (ac && bc) {
+          const cmp = ac.localeCompare(bc);
+          if (cmp !== 0) return cmp;
+        }
       } else if (listSort === 'recent_checkin') {
         const ad = a.lastCheckInDate || '';
         const bd = b.lastCheckInDate || '';
@@ -1678,17 +1999,47 @@ export function StaffAttendanceReportsTab({
     outreachRecencyFilter,
     searchQuery,
     listSort,
+    clubMatchesByAccountId,
   ]);
 
-  const totalPages = needsAllAccounts
-    ? Math.max(1, Math.ceil(filteredParticipants.length / CONTACTS_PAGE_SIZE))
-    : 1;
+  // 4-group bucketing for Club Report (preserves listSort within each group)
+  const groupedClubParticipants = useMemo(() => {
+    const buckets: Record<OutreachClubGroupKey, RetentionParticipant[]> = {
+      checked_in_today: [],
+      club_member: [],
+      last_month: [],
+      ever: [],
+    };
+    if (!isClubReportActive) return buckets;
+    for (const p of filteredParticipants) {
+      const match = clubMatchesByAccountId.get(p.accountId);
+      if (!match) continue;
+      buckets[match.group].push(p);
+    }
+    return buckets;
+  }, [isClubReportActive, filteredParticipants, clubMatchesByAccountId]);
+
+  const orderedClubParticipants = useMemo(() => {
+    if (!isClubReportActive) return [];
+    return [
+      ...groupedClubParticipants.checked_in_today,
+      ...groupedClubParticipants.club_member,
+      ...groupedClubParticipants.last_month,
+      ...groupedClubParticipants.ever,
+    ];
+  }, [isClubReportActive, groupedClubParticipants]);
+
+  const totalPages =
+    needsAllAccounts && !isClubReportActive
+      ? Math.max(1, Math.ceil(filteredParticipants.length / CONTACTS_PAGE_SIZE))
+      : 1;
   const safePage = Math.min(currentPage, totalPages);
   const displayedParticipants = useMemo(() => {
+    if (isClubReportActive) return orderedClubParticipants;
     if (!needsAllAccounts) return filteredParticipants;
     const start = (safePage - 1) * CONTACTS_PAGE_SIZE;
     return filteredParticipants.slice(start, start + CONTACTS_PAGE_SIZE);
-  }, [filteredParticipants, needsAllAccounts, safePage]);
+  }, [isClubReportActive, orderedClubParticipants, filteredParticipants, needsAllAccounts, safePage]);
 
   const queueMeta: Record<
     QueueTab,
@@ -1763,7 +2114,9 @@ export function StaffAttendanceReportsTab({
               {isContactsMode
                 ? 'All Neon Accounts'
                 : isOutreachMode
-                ? 'Event & Topic Outreach'
+                ? isClubReportActive
+                  ? 'Club Outreach'
+                  : 'Event & Topic Outreach'
                 : 'Check-Ins Funnel'}
             </span>
           </div>
@@ -1773,9 +2126,15 @@ export function StaffAttendanceReportsTab({
                 Complete searchable directory of all <strong>Neon One Individual Accounts</strong> — view check-ins, recent staff activities, notes, funnel stages, and reach out via <strong>Google Voice</strong>.
               </>
             ) : isOutreachMode ? (
-              <>
-                Build deduplicated outreach lists for upcoming workshops and events by combining <strong>Neon Event Sign-Ups</strong>, self-selected <strong>Interests</strong>, and staff-selected <strong>Special Interests</strong> — then reach out via <strong>Google Voice</strong>.
-              </>
+              isClubReportActive ? (
+                <>
+                  Filter by <strong>Club</strong> to view grouped lists of who <strong>checked in today</strong>, active <strong>club members</strong> not yet checked in today, <strong>last month&apos;s attendees</strong>, and <strong>past club visitors</strong> (excluding Nope).
+                </>
+              ) : (
+                <>
+                  Build deduplicated outreach lists for upcoming workshops and events by combining <strong>Neon Event Sign-Ups</strong>, self-selected <strong>Interests</strong>, and staff-selected <strong>Special Interests</strong> — or switch to the <strong>Club Report</strong>.
+                </>
+              )
             ) : (
               <>
                 Work through rolling check-in retention queues (<strong>Hot Leads → New → Month → Quarter → Year</strong>), view recent staff activities &amp; notes, and reach out via <strong>Google Voice</strong>.
@@ -1848,6 +2207,9 @@ export function StaffAttendanceReportsTab({
               loadReports(true);
               if (isOutreachMode) {
                 loadOutreachEventsList(true);
+                if (activeOutreachReport === 'clubs' || outreachClubs.length > 0) {
+                  loadOutreachClubsList(true);
+                }
                 if (selectedOutreachEventIds.length > 0) {
                   setIsLoadingEventRegistrations(true);
                   fetchOutreachEventRegistrations(selectedOutreachEventIds, true)
@@ -2064,7 +2426,10 @@ export function StaffAttendanceReportsTab({
           <div className="flex flex-wrap items-center gap-2.5">
             <button
               type="button"
-              onClick={() => setActiveOutreachReport('interests')}
+              onClick={() => {
+                setActiveOutreachReport('interests');
+                setIsClubDropdownOpen(false);
+              }}
               className={`px-4 py-3 rounded-2xl border text-left transition-all cursor-pointer flex items-center gap-3 ${
                 activeOutreachReport === 'interests'
                   ? 'bg-violet-600 text-white border-violet-600 shadow-md ring-2 ring-violet-200'
@@ -2079,11 +2444,12 @@ export function StaffAttendanceReportsTab({
               <div>
                 <div className="text-xs sm:text-sm font-bold flex items-center gap-2">
                   <span>Interests &amp; Events Report</span>
-                  {(selectedOutreachInterests.length > 0 || selectedOutreachEventIds.length > 0) && (
-                    <span className="px-2 py-0.5 rounded-full bg-white/20 text-white text-[11px] font-mono font-black">
-                      {filteredParticipants.length} matches
-                    </span>
-                  )}
+                  {activeOutreachReport === 'interests' &&
+                    (selectedOutreachInterests.length > 0 || selectedOutreachEventIds.length > 0) && (
+                      <span className="px-2 py-0.5 rounded-full bg-white/20 text-white text-[11px] font-mono font-black">
+                        {filteredParticipants.length} matches
+                      </span>
+                    )}
                 </div>
                 <p
                   className={`text-[11px] ${
@@ -2091,6 +2457,43 @@ export function StaffAttendanceReportsTab({
                   }`}
                 >
                   Combine Neon Event sign-ups, self-selected Interests &amp; staff Special Interests
+                </p>
+              </div>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => {
+                setActiveOutreachReport('clubs');
+                setIsEventDropdownOpen(false);
+                setIsInterestDropdownOpen(false);
+              }}
+              className={`px-4 py-3 rounded-2xl border text-left transition-all cursor-pointer flex items-center gap-3 ${
+                activeOutreachReport === 'clubs'
+                  ? 'bg-cyan-600 text-white border-cyan-600 shadow-md ring-2 ring-cyan-200'
+                  : 'bg-white hover:bg-cyan-50/50 text-stone-800 border-stone-200'
+              }`}
+            >
+              <Award
+                className={`w-5 h-5 ${
+                  activeOutreachReport === 'clubs' ? 'text-cyan-100' : 'text-cyan-600'
+                }`}
+              />
+              <div>
+                <div className="text-xs sm:text-sm font-bold flex items-center gap-2">
+                  <span>Club Report</span>
+                  {activeOutreachReport === 'clubs' && selectedOutreachClubIds.length > 0 && (
+                    <span className="px-2 py-0.5 rounded-full bg-white/20 text-white text-[11px] font-mono font-black">
+                      {filteredParticipants.length} matches
+                    </span>
+                  )}
+                </div>
+                <p
+                  className={`text-[11px] ${
+                    activeOutreachReport === 'clubs' ? 'text-cyan-100' : 'text-stone-500'
+                  }`}
+                >
+                  Filter by Club · Grouped by Today, Club Members, Last Month &amp; Ever
                 </p>
               </div>
             </button>
@@ -2541,6 +2944,205 @@ export function StaffAttendanceReportsTab({
               </div>
             </div>
           )}
+
+          {/* Club Report Picker Card */}
+          {activeOutreachReport === 'clubs' && (
+            <div className="p-4 rounded-2xl bg-white border border-cyan-200 shadow-2xs space-y-3.5">
+              <div className="flex flex-col md:flex-row md:items-center justify-between gap-3 pb-3 border-b border-stone-100">
+                <div>
+                  <h3 className="font-fredoka font-bold text-base text-stone-900 flex items-center gap-2">
+                    <Award className="w-4 h-4 text-cyan-600" />
+                    <span>Club Report — Filter &amp; Group by Club</span>
+                    {isLoadingOutreachClubs && (
+                      <RefreshCw className="w-3.5 h-3.5 text-cyan-600 animate-spin" />
+                    )}
+                  </h3>
+                  <p className="text-xs text-stone-500">
+                    Select a <strong>Club</strong> (or multiple clubs) to view attendees grouped by{' '}
+                    <strong>Checked In Today</strong>, <strong>Club Members (not here today)</strong>,{' '}
+                    <strong>Checked In Last Month</strong>, and <strong>Checked In Ever</strong>.{' '}
+                    <span className="text-stone-600 font-semibold">Nope accounts are always excluded.</span>
+                  </p>
+                </div>
+
+                <div className="flex flex-wrap items-center gap-2 shrink-0">
+                  <span className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl bg-stone-100 border border-stone-200 text-[11px] font-bold text-stone-600">
+                    <Ban className="w-3 h-3 text-stone-500" />
+                    <span>Nope Always Excluded</span>
+                  </span>
+
+                  {selectedOutreachClubIds.length > 0 && (
+                    <button
+                      type="button"
+                      onClick={() => setSelectedOutreachClubIds([])}
+                      className="px-2.5 py-1.5 rounded-xl bg-stone-200 hover:bg-stone-300 text-stone-700 text-xs font-bold cursor-pointer"
+                    >
+                      Clear Club
+                    </button>
+                  )}
+                </div>
+              </div>
+
+              {/* Club Multi-Select Chips + Dropdown */}
+              <div className="relative">
+                <div className="flex flex-wrap items-center gap-1.5 p-2 rounded-xl border border-cyan-300/80 bg-cyan-50/20 focus-within:ring-2 focus-within:ring-cyan-500/30">
+                  {selectedOutreachClubIds.map((clubId) => {
+                    const club = outreachClubsById.get(clubId);
+                    const stats = clubOptionStatsById.get(clubId);
+                    return (
+                      <span
+                        key={clubId}
+                        className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-cyan-600 text-white text-xs font-bold shadow-2xs"
+                      >
+                        <Award className="w-3 h-3 text-cyan-100" />
+                        <span>{club?.name || clubId}</span>
+                        {stats && (
+                          <span className="px-1.5 py-0.2 rounded bg-white/20 text-[10px] font-mono">
+                            {stats.total}
+                          </span>
+                        )}
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setSelectedOutreachClubIds((prev) => prev.filter((id) => id !== clubId))
+                          }
+                          className="hover:bg-white/20 rounded p-0.5 cursor-pointer"
+                          aria-label={`Remove ${club?.name || clubId}`}
+                        >
+                          <X className="w-3 h-3" />
+                        </button>
+                      </span>
+                    );
+                  })}
+
+                  <button
+                    type="button"
+                    onClick={() => setIsClubDropdownOpen((o) => !o)}
+                    className="flex-1 min-w-[200px] text-left px-2 py-1 text-xs text-stone-500 hover:text-stone-800 flex items-center justify-between gap-2 cursor-pointer"
+                  >
+                    <span>
+                      {isLoadingOutreachClubs && outreachClubs.length === 0
+                        ? 'Loading clubs & active club memberships from Neon One...'
+                        : selectedOutreachClubIds.length === 0
+                        ? 'Select a club (e.g. Cosplay Club, Creative Teens Club, Electronics Club)...'
+                        : 'Add or switch clubs...'}
+                    </span>
+                    {isClubDropdownOpen ? (
+                      <ChevronUp className="w-4 h-4 text-stone-400 shrink-0" />
+                    ) : (
+                      <ChevronDown className="w-4 h-4 text-stone-400 shrink-0" />
+                    )}
+                  </button>
+                </div>
+
+                {/* Clubs Dropdown Panel */}
+                {isClubDropdownOpen && (
+                  <div className="mt-2 rounded-2xl bg-white border border-stone-200 shadow-xl p-3 space-y-2.5 z-30">
+                    <div className="flex items-center justify-between gap-2">
+                      <div className="relative flex-1">
+                        <Search className="w-3.5 h-3.5 text-stone-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+                        <input
+                          type="text"
+                          value={clubDropdownSearch}
+                          onChange={(e) => setClubDropdownSearch(e.target.value)}
+                          placeholder="Search clubs..."
+                          className="w-full pl-8 pr-3 py-1.5 rounded-lg border border-stone-200 text-xs text-stone-800 focus:outline-none focus:ring-2 focus:ring-cyan-500/30"
+                        />
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => setIsClubDropdownOpen(false)}
+                        className="px-3 py-1.5 rounded-lg bg-cyan-600 hover:bg-cyan-700 text-white text-xs font-bold cursor-pointer"
+                      >
+                        Done
+                      </button>
+                    </div>
+
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5 max-h-64 overflow-y-auto pr-1">
+                      {filteredDropdownClubs.length === 0 ? (
+                        <p className="text-xs text-stone-400 italic py-4 text-center col-span-2">
+                          No matching clubs found.
+                        </p>
+                      ) : (
+                        filteredDropdownClubs.map((club) => {
+                          const isChecked = selectedOutreachClubIds.includes(club.id);
+                          const stats = clubOptionStatsById.get(club.id);
+                          return (
+                            <button
+                              key={club.id}
+                              type="button"
+                              onClick={() => {
+                                setSelectedOutreachClubIds((prev) =>
+                                  isChecked
+                                    ? prev.filter((id) => id !== club.id)
+                                    : [...prev, club.id]
+                                );
+                              }}
+                              className={`px-3 py-2 rounded-xl border text-left text-xs transition-all cursor-pointer flex items-center justify-between gap-2 ${
+                                isChecked
+                                  ? 'bg-cyan-50 border-cyan-400 text-cyan-950 font-bold ring-1 ring-cyan-200'
+                                  : 'bg-stone-50/70 hover:bg-stone-100 border-stone-200 text-stone-700'
+                              }`}
+                            >
+                              <div className="flex items-center gap-2 min-w-0">
+                                <span
+                                  className={`w-4 h-4 rounded flex items-center justify-center shrink-0 border ${
+                                    isChecked
+                                      ? 'bg-cyan-600 border-cyan-600 text-white'
+                                      : 'bg-white border-stone-300'
+                                  }`}
+                                >
+                                  {isChecked && <Check className="w-3 h-3 stroke-[3]" />}
+                                </span>
+                                <span className="truncate">{club.name}</span>
+                              </div>
+                              <div className="flex items-center gap-1 shrink-0 font-mono text-[10px]">
+                                {(stats?.todayCount ?? 0) > 0 && (
+                                  <span className="px-1.5 py-0.2 rounded bg-emerald-100 text-emerald-800 font-bold">
+                                    {stats?.todayCount} today
+                                  </span>
+                                )}
+                                <span
+                                  className="px-1.5 py-0.2 rounded bg-cyan-100 text-cyan-900 font-bold"
+                                  title="Active Club Members (not checked in today)"
+                                >
+                                  {club.activeMemberCount} mbr
+                                </span>
+                                <span className="px-1.5 py-0.2 rounded bg-stone-200/80 text-stone-700 font-bold">
+                                  {stats?.total ?? club.totalUniqueAccounts}
+                                </span>
+                              </div>
+                            </button>
+                          );
+                        })
+                      )}
+                    </div>
+                  </div>
+                )}
+              </div>
+
+              {/* Helpful Banner if Minors in the selected Club are currently hidden by Minor filter (e.g. Creative Teens Club) */}
+              {hiddenClubMinorsCount > 0 && (
+                <div className="p-2.5 rounded-xl bg-amber-50 border border-amber-200 text-amber-950 text-xs flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex items-center gap-2">
+                    <ShieldAlert className="w-4 h-4 text-amber-600 shrink-0" />
+                    <span>
+                      <strong>{hiddenClubMinorsCount}</strong>{' '}
+                      {hiddenClubMinorsCount === 1 ? 'minor in this club is' : 'minors in this club are'}{' '}
+                      currently hidden by the <strong>Minor</strong> safety filter.
+                    </span>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setMinorFilter('all')}
+                    className="px-2.5 py-1 rounded-lg bg-amber-600 hover:bg-amber-700 text-white text-[11px] font-bold cursor-pointer"
+                  >
+                    Show All Ages (Include Minors)
+                  </button>
+                </div>
+              )}
+            </div>
+          )}
         </div>
       )}
 
@@ -2931,6 +3533,13 @@ export function StaffAttendanceReportsTab({
               className="px-3 py-2 rounded-xl border border-stone-200 bg-white text-xs font-semibold text-stone-700 focus:outline-none focus:ring-2 focus:ring-indigo-500/30 cursor-pointer"
             >
               {!needsAllAccounts && <option value="default">Sort: Queue Default</option>}
+              {isClubReportActive && (
+                <>
+                  <option value="club_recent">Sort: Recent Club Check-In</option>
+                  <option value="club_most">Sort: Most Club Check-Ins</option>
+                  <option value="club_az">Sort: Club (A–Z)</option>
+                </>
+              )}
               <option value="outreach_oldest">Sort: Never / Oldest Reach Out</option>
               <option value="outreach_newest">Sort: Most Recent Reach Out</option>
               <option value="recent_checkin">Sort: Recent Check-In</option>
@@ -3101,7 +3710,100 @@ export function StaffAttendanceReportsTab({
             Try Again
           </button>
         </div>
+      ) : isClubReportActive && isLoadingOutreachClubs && outreachClubs.length === 0 ? (
+        <div className="p-10 rounded-2xl bg-white border border-cyan-200 text-center space-y-2.5">
+          <RefreshCw className="w-7 h-7 text-cyan-600 animate-spin mx-auto" />
+          <h3 className="font-fredoka font-bold text-stone-800 text-base">
+            Loading Clubs &amp; Active Club Memberships from Neon One...
+          </h3>
+          <p className="text-xs text-stone-500 max-w-md mx-auto">
+            Scanning Club Check-In history and verifying active Neon One Club Memberships. Cached for 5 minutes after first load.
+          </p>
+        </div>
+      ) : isClubReportActive && outreachClubsError && outreachClubs.length === 0 ? (
+        <div className="p-8 rounded-2xl bg-rose-50 border border-rose-200 text-center space-y-3">
+          <AlertTriangle className="w-8 h-8 text-rose-600 mx-auto" />
+          <h3 className="font-fredoka font-bold text-rose-900 text-lg">
+            Could Not Load Club Report
+          </h3>
+          <p className="text-xs sm:text-sm text-rose-800 max-w-lg mx-auto">{outreachClubsError}</p>
+          <button
+            type="button"
+            onClick={() => loadOutreachClubsList(true)}
+            className="px-4 py-2 rounded-xl bg-rose-600 hover:bg-rose-700 text-white text-xs font-bold cursor-pointer inline-flex items-center gap-2"
+          >
+            <RefreshCw className="w-3.5 h-3.5" />
+            Try Again
+          </button>
+        </div>
+      ) : isClubReportActive && selectedOutreachClubIds.length === 0 ? (
+        <div className="p-8 rounded-2xl bg-white border border-cyan-200 text-center space-y-5">
+          <div className="w-12 h-12 rounded-2xl bg-cyan-100 text-cyan-700 flex items-center justify-center mx-auto">
+            <Award className="w-6 h-6" />
+          </div>
+          <div className="space-y-1">
+            <h3 className="font-fredoka font-bold text-stone-900 text-lg">
+              Choose a Club to View Grouped Attendance &amp; Members
+            </h3>
+            <p className="text-xs sm:text-sm text-stone-500 max-w-xl mx-auto">
+              Pick any club below to see everyone grouped into{' '}
+              <strong>Checked In Today</strong>, <strong>Active Club Members (not today)</strong>,{' '}
+              <strong>Checked In Last Month</strong>, and <strong>Checked In Ever</strong> — always excluding Nope.
+            </p>
+          </div>
+
+          {outreachClubs.length === 0 ? (
+            <p className="text-xs text-stone-400 italic">
+              No clubs with check-ins or club memberships were found in Neon One yet.
+            </p>
+          ) : (
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3 max-w-4xl mx-auto text-left">
+              {outreachClubs.map((club) => {
+                const stats = clubOptionStatsById.get(club.id);
+                return (
+                  <button
+                    key={club.id}
+                    type="button"
+                    onClick={() => setSelectedOutreachClubIds([club.id])}
+                    className="p-4 rounded-2xl bg-stone-50/70 hover:bg-cyan-50/70 border border-stone-200 hover:border-cyan-300 transition-all cursor-pointer space-y-2.5 shadow-2xs"
+                  >
+                    <div className="flex items-start justify-between gap-2">
+                      <span className="font-fredoka font-bold text-sm text-stone-900 flex items-center gap-1.5">
+                        <Award className="w-4 h-4 text-cyan-600 shrink-0" />
+                        <span>{club.name}</span>
+                      </span>
+                      <span className="px-2 py-0.5 rounded-full bg-white border border-stone-200 text-[11px] font-mono font-bold text-stone-700 shrink-0">
+                        {stats?.total ?? club.totalUniqueAccounts}
+                      </span>
+                    </div>
+                    <div className="flex flex-wrap gap-1.5 text-[10px] font-bold">
+                      <span
+                        className={`px-2 py-0.5 rounded-full border ${
+                          (stats?.todayCount ?? 0) > 0
+                            ? 'bg-emerald-100 text-emerald-900 border-emerald-300'
+                            : 'bg-stone-100 text-stone-500 border-stone-200'
+                        }`}
+                      >
+                        Today: {stats?.todayCount ?? 0}
+                      </span>
+                      <span className="px-2 py-0.5 rounded-full bg-cyan-100 text-cyan-900 border border-cyan-200">
+                        Members: {stats?.memberNotTodayCount ?? 0}
+                      </span>
+                      <span className="px-2 py-0.5 rounded-full bg-amber-100 text-amber-900 border border-amber-200">
+                        Last 30d: {stats?.lastMonthCount ?? 0}
+                      </span>
+                      <span className="px-2 py-0.5 rounded-full bg-purple-100 text-purple-900 border border-purple-200">
+                        Earlier: {stats?.everCount ?? 0}
+                      </span>
+                    </div>
+                  </button>
+                );
+              })}
+            </div>
+          )}
+        </div>
       ) : isOutreachMode &&
+        !isClubReportActive &&
         selectedOutreachInterests.length === 0 &&
         selectedOutreachEventIds.length === 0 ? (
         <div className="p-8 rounded-2xl bg-white border border-violet-200 text-center space-y-5">
@@ -3173,6 +3875,7 @@ export function StaffAttendanceReportsTab({
           </div>
         </div>
       ) : isOutreachMode &&
+        !isClubReportActive &&
         isLoadingEventRegistrations &&
         filteredParticipants.length === 0 ? (
         <div className="p-10 rounded-2xl bg-white border border-emerald-200 text-center space-y-2.5">
@@ -3190,6 +3893,8 @@ export function StaffAttendanceReportsTab({
           <h3 className="font-fredoka font-bold text-stone-800 text-lg">
             {isContactsMode
               ? 'No matching contacts found'
+              : isClubReportActive
+              ? 'No contacts match that club & filters'
               : isOutreachMode
               ? 'No contacts match those interests & filters'
               : `No matching participants in ${queueMeta[activeQueue].label}`}
@@ -3200,10 +3905,24 @@ export function StaffAttendanceReportsTab({
                 You are currently viewing <strong>Known Only</strong>, and there are{' '}
                 <strong>{queueVerifiedCounts.unknown} Unknown</strong> participants in this queue waiting to be triaged.
               </>
+            ) : isClubReportActive && hiddenClubMinorsCount > 0 ? (
+              <>
+                There {hiddenClubMinorsCount === 1 ? 'is' : 'are'}{' '}
+                <strong>{hiddenClubMinorsCount} minor(s)</strong> in this club currently hidden by the Minor filter.
+              </>
             ) : (
-              'Try adjusting your search query, interest match mode (Any vs All), or filters.'
+              'Try adjusting your search query or filters.'
             )}
           </p>
+          {isClubReportActive && hiddenClubMinorsCount > 0 && (
+            <button
+              type="button"
+              onClick={() => setMinorFilter('all')}
+              className="mt-2 px-4 py-2 rounded-xl bg-amber-600 hover:bg-amber-700 text-white text-xs font-bold cursor-pointer inline-flex items-center gap-1.5"
+            >
+              Show All Ages ({hiddenClubMinorsCount} Minor{hiddenClubMinorsCount === 1 ? '' : 's'})
+            </button>
+          )}
           {!needsAllAccounts && verifiedFilter === 'Known' && queueVerifiedCounts.unknown > 0 && (
             <button
               type="button"
@@ -3385,12 +4104,14 @@ export function StaffAttendanceReportsTab({
             )}
           </div>
 
-          {displayedParticipants.map((p, rowIdx) => {
-            const isSaving = Boolean(savingAccountIds[p.accountId]);
-            const isExpanded = Boolean(expandedRows[p.accountId]);
-            const isSelected = selectedIdSet.has(p.accountId);
-            const hasPhone = Boolean(toE164Phone(p.phone));
-            const hasNotes = Boolean(p.staffNotes || p.pinnedNote);
+          {(() => {
+            const renderParticipantCard = (p: RetentionParticipant, rowIdx: number) => {
+              const isSaving = Boolean(savingAccountIds[p.accountId]);
+              const isExpanded = Boolean(expandedRows[p.accountId]);
+              const isSelected = selectedIdSet.has(p.accountId);
+              const hasPhone = Boolean(toE164Phone(p.phone));
+              const hasNotes = Boolean(p.staffNotes || p.pinnedNote);
+              const clubMatch = isClubReportActive ? clubMatchesByAccountId.get(p.accountId) : undefined;
 
             const handleToggleRowCheckbox = (e: React.MouseEvent<HTMLInputElement>) => {
               const targetId = p.accountId;
@@ -3598,8 +4319,61 @@ export function StaffAttendanceReportsTab({
                       )}
                     </div>
 
+                    {/* Matched Club Context Row in Club Report mode */}
+                    {isClubReportActive && clubMatch && (
+                      <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
+                        {clubMatch.clubs.map((c) => (
+                          <span
+                            key={`club-match-${c.clubId}`}
+                            className="px-2 py-0.5 rounded-full bg-cyan-100 text-cyan-950 border border-cyan-300 text-[10px] font-extrabold inline-flex items-center gap-1"
+                            title={
+                              c.isActiveClubMember
+                                ? `Active ${c.membershipLevelName || c.clubName} membership${
+                                    c.membershipTermEndFormatted
+                                      ? ` (thru ${c.membershipTermEndFormatted})`
+                                      : ''
+                                  }`
+                                : `${c.clubName} check-in history`
+                            }
+                          >
+                            <Award className="w-2.5 h-2.5 text-cyan-700" />
+                            <span>{c.clubName}</span>
+                            {c.checkedInToday && (
+                              <span className="px-1.5 py-0.2 rounded-full bg-emerald-600 text-white text-[9px] font-black">
+                                Checked In Today
+                              </span>
+                            )}
+                            {c.isActiveClubMember && (
+                              <span className="px-1.5 py-0.2 rounded-full bg-indigo-600 text-white text-[9px] font-black">
+                                Club Member
+                              </span>
+                            )}
+                            {c.clubCheckInCount > 0 ? (
+                              <span className="text-[9px] font-mono text-cyan-800">
+                                · {c.clubCheckInCount} {c.clubCheckInCount === 1 ? 'visit' : 'visits'}
+                                {c.lastClubCheckInDateFormatted
+                                  ? ` (Last: ${c.lastClubCheckInDateFormatted}${
+                                      c.daysSinceLastClubCheckIn === 0
+                                        ? ', Today'
+                                        : c.daysSinceLastClubCheckIn !== null
+                                        ? `, ${c.daysSinceLastClubCheckIn}d ago`
+                                        : ''
+                                    })`
+                                  : ''}
+                              </span>
+                            ) : (
+                              <span className="text-[9px] font-semibold text-cyan-700">
+                                · No club check-ins yet
+                              </span>
+                            )}
+                          </span>
+                        ))}
+                      </div>
+                    )}
+
                     {/* Matched Events & Interests Highlight Row in Outreach Reports mode */}
                     {isOutreachMode &&
+                      !isClubReportActive &&
                       (selectedOutreachEventIds.length > 0 || selectedOutreachInterests.length > 0) && (
                         <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
                           {getMatchedEventsForAccount(p.accountId).map((evMatch) => (
@@ -4507,7 +5281,155 @@ export function StaffAttendanceReportsTab({
                 )}
               </div>
             );
-          })}
+            };
+
+            if (isClubReportActive) {
+              let runningIdx = 0;
+              return (
+                <div className="space-y-4">
+                  {/* 4-Group Summary Strip */}
+                  <div className="grid grid-cols-2 lg:grid-cols-4 gap-2">
+                    {CLUB_GROUP_DEFS.map((grp) => {
+                      const items = groupedClubParticipants[grp.key];
+                      const isCollapsed = Boolean(collapsedClubGroups[grp.key]);
+                      return (
+                        <button
+                          key={`summary-${grp.key}`}
+                          type="button"
+                          onClick={() =>
+                            setCollapsedClubGroups((prev) => ({
+                              ...prev,
+                              [grp.key]: !prev[grp.key],
+                            }))
+                          }
+                          className={`p-2.5 rounded-xl border text-left transition-all cursor-pointer flex items-center justify-between gap-2 ${grp.headerBg} ${grp.headerBorder} ${
+                            isCollapsed ? 'opacity-70' : 'shadow-2xs'
+                          }`}
+                        >
+                          <span className={`text-xs font-extrabold truncate ${grp.accentText}`}>
+                            {grp.shortLabel}
+                          </span>
+                          <span className={`px-2 py-0.5 rounded-full text-[11px] font-mono font-black shrink-0 ${grp.badgeBg}`}>
+                            {items.length}
+                          </span>
+                        </button>
+                      );
+                    })}
+                  </div>
+
+                  {/* Grouped Sections in Priority Order 1 -> 2 -> 3 -> 4 */}
+                  {CLUB_GROUP_DEFS.map((grp, groupIndex) => {
+                    const items = groupedClubParticipants[grp.key];
+                    const isCollapsed = Boolean(collapsedClubGroups[grp.key]);
+                    const startIdx = runningIdx;
+                    runningIdx += items.length;
+                    const allGroupSelected =
+                      items.length > 0 && items.every((item) => selectedIdSet.has(item.accountId));
+
+                    return (
+                      <section
+                        key={grp.key}
+                        className={`rounded-2xl border overflow-hidden ${grp.headerBorder} bg-stone-50/40`}
+                      >
+                        <div
+                          className={`px-4 py-3 ${grp.headerBg} border-b ${
+                            !isCollapsed && items.length > 0 ? grp.headerBorder : 'border-transparent'
+                          } flex flex-wrap items-center justify-between gap-2.5`}
+                        >
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setCollapsedClubGroups((prev) => ({
+                                ...prev,
+                                [grp.key]: !prev[grp.key],
+                              }))
+                            }
+                            className="flex items-center gap-2.5 text-left cursor-pointer min-w-0 flex-1"
+                          >
+                            <span
+                              className={`w-6 h-6 rounded-lg text-xs font-black font-mono flex items-center justify-center shrink-0 ${grp.badgeBg}`}
+                            >
+                              {groupIndex + 1}
+                            </span>
+                            <div className="min-w-0">
+                              <div className="flex flex-wrap items-center gap-2">
+                                <h4 className={`font-fredoka font-bold text-sm sm:text-base ${grp.accentText}`}>
+                                  {grp.title}
+                                </h4>
+                                <span
+                                  className={`px-2 py-0.5 rounded-full text-[11px] font-mono font-black ${grp.badgeBg}`}
+                                >
+                                  {items.length}
+                                </span>
+                              </div>
+                              <p className="text-[11px] text-stone-600">{grp.description}</p>
+                            </div>
+                          </button>
+
+                          <div className="flex items-center gap-2 shrink-0">
+                            {items.length > 0 && (
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  const ids = items.map((item) => item.accountId);
+                                  if (allGroupSelected) {
+                                    const idSet = new Set(ids);
+                                    setSelectedAccountIds((prev) =>
+                                      prev.filter((id) => !idSet.has(id))
+                                    );
+                                  } else {
+                                    setSelectedAccountIds((prev) =>
+                                      Array.from(new Set([...prev, ...ids]))
+                                    );
+                                  }
+                                }}
+                                className="px-2.5 py-1 rounded-lg bg-white/80 hover:bg-white border border-stone-200 text-stone-700 text-[11px] font-bold cursor-pointer"
+                              >
+                                {allGroupSelected
+                                  ? `Unselect Group (${items.length})`
+                                  : `Select Group (${items.length})`}
+                              </button>
+                            )}
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setCollapsedClubGroups((prev) => ({
+                                  ...prev,
+                                  [grp.key]: !prev[grp.key],
+                                }))
+                              }
+                              aria-label={isCollapsed ? `Expand ${grp.title}` : `Collapse ${grp.title}`}
+                              className="p-1.5 rounded-lg bg-white/70 hover:bg-white border border-stone-200 text-stone-600 cursor-pointer"
+                            >
+                              {isCollapsed ? (
+                                <ChevronDown className="w-4 h-4" />
+                              ) : (
+                                <ChevronUp className="w-4 h-4" />
+                              )}
+                            </button>
+                          </div>
+                        </div>
+
+                        {!isCollapsed && (
+                          <div className="p-2.5 space-y-2.5">
+                            {items.length === 0 ? (
+                              <p className="text-xs text-stone-400 italic px-2 py-2 text-center">
+                                No one in this group for the current filters.
+                              </p>
+                            ) : (
+                              items.map((p, idx) => renderParticipantCard(p, startIdx + idx))
+                            )}
+                          </div>
+                        )}
+                      </section>
+                    );
+                  })}
+                </div>
+              );
+            }
+
+            return displayedParticipants.map((p, rowIdx) => renderParticipantCard(p, rowIdx));
+          })()}
 
           {needsAllAccounts && totalPages > 1 && (
             <div className="pt-2 flex items-center justify-between gap-2 px-1 text-xs text-stone-600">
@@ -5552,11 +6474,27 @@ export function StaffAttendanceReportsTab({
                               })
                             : undefined;
                         const matchedEvs =
-                          isOutreachMode && selectedOutreachEventIds.length > 0
+                          isOutreachMode && !isClubReportActive && selectedOutreachEventIds.length > 0
                             ? getMatchedEventsForAccount(drawerParticipant.accountId).map((m) => m.eventName)
                             : undefined;
+                        const matchedClubs =
+                          isClubReportActive && selectedOutreachClubIds.length > 0
+                            ? clubMatchesByAccountId
+                                .get(drawerParticipant.accountId)
+                                ?.clubs.map((c) => c.clubName) ||
+                              selectedOutreachClubIds
+                                .map((id) => outreachClubsById.get(id)?.name)
+                                .filter((n): n is string => Boolean(n))
+                            : undefined;
                         setMessageDraft(
-                          fillTemplate(tpl.body, drawerParticipant, staffFirstName, matchedInts, matchedEvs)
+                          fillTemplate(
+                            tpl.body,
+                            drawerParticipant,
+                            staffFirstName,
+                            matchedInts,
+                            matchedEvs,
+                            matchedClubs
+                          )
                         );
                       }}
                       className={`px-2.5 py-1 rounded-lg text-[11px] font-semibold border transition-colors cursor-pointer ${

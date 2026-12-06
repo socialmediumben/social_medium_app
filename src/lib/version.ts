@@ -1,4 +1,4 @@
-export const APP_VERSION = '5.8.1';
+export const APP_VERSION = '5.9.0';
 
 export interface ChangelogRelease {
   version: string;
@@ -8,6 +8,17 @@ export interface ChangelogRelease {
 }
 
 export const CHANGELOG: ChangelogRelease[] = [
+  {
+    version: '5.9.0',
+    date: '2026-12-06',
+    title: 'New Grouped "Club Report" Under Outreach Reports',
+    changes: [
+      'New Club Report (/staff?tab=outreach -> Club Report): Filter and sort community members by Club (combining Neon One Club Check-In history with live verified active Club Memberships such as Cosplay Club, Creative Teens Club / Teen Club, Electronics Club, TTRPG Club, Process Art Club, Drawing & Storytelling Club, and Maker Mixer Club).',
+      '4-Tier Priority Grouping: Results are automatically deduplicated and organized into 4 collapsible sections: (1) Checked In Today, (2) Active Club Members (Not Checked In Today), (3) Checked In Last Month (Not Today), and (4) Checked In Ever (Not Today) — with Nope accounts always excluded.',
+      'Full Outreach & Bulk Tools Included: Supports all standard Outreach filters (Verified, Minor safety filter with 1-click hidden-minors callout for Teen Club, Funnel Stage, Reach-Out Recency, Search, Row Fields), Club-specific sorting (Recent Club Check-In, Most Club Check-Ins, Club A–Z) within each group, per-group bulk selection, a new Club starter template with {Club} merge tag, and Club Outreach logging in Neon One.',
+      'New Backend Club Report API (/api/outreach/clubs): Aggregates full un-truncated club check-in history and verifies active Neon One club memberships per account (including household sub-members and lifetime/comp memberships) with 5-minute server caching.',
+    ],
+  },
   {
     version: '5.8.1',
     date: '2026-12-06',
