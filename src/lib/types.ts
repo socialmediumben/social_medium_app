@@ -677,6 +677,7 @@ export interface RetentionParticipant {
   specialInterests: string[];
   interests: string[];
   customInterests?: string;
+  tapCard?: string;
   buddyBubble?: ParticipantBuddyBubble;
   secretBubble?: SecretBubbleConnection[];
   totalCheckIns: number;

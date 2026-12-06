@@ -1,4 +1,4 @@
-export const APP_VERSION = '5.9.1';
+export const APP_VERSION = '5.9.2';
 
 export interface ChangelogRelease {
   version: string;
@@ -8,6 +8,15 @@ export interface ChangelogRelease {
 }
 
 export const CHANGELOG: ChangelogRelease[] = [
+  {
+    version: '5.9.2',
+    date: '2026-12-06',
+    title: 'Show Tap Card Number in Expanded Account View & Profile Drawer',
+    changes: [
+      'Tap Card Number in Expanded Account View: Expanding any row in Retention Reports, Outreach Reports, or Contacts now displays the member\'s Neon Account ID and Tap Card number (Field 114) with a 1-click Copy button.',
+      'Tap Card Badge & Search Support: Also displays a clickable Tap Card pill in the Outreach/Profile Drawer header and includes Tap Card numbers in report search.',
+    ],
+  },
   {
     version: '5.9.1',
     date: '2026-12-06',

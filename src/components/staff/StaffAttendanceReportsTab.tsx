@@ -51,6 +51,7 @@ import {
   Ticket,
   Layers,
   Award,
+  CreditCard,
 } from 'lucide-react';
 import {
   MemberProfile,
@@ -1925,6 +1926,7 @@ export function StaffAttendanceReportsTab({
           p.pinnedNote,
           p.funnelStage,
           p.accountId,
+          p.tapCard || '',
           p.customInterests || '',
           ...(p.specialInterests || []),
           ...(p.interests || []),
@@ -4831,9 +4833,50 @@ export function StaffAttendanceReportsTab({
                   </div>
                 </div>
 
-                {/* Expandable Detail Strip (Expanded-Only Controls, Full Interests & Special Interests, Check-Ins, Staff Activities, Notes, Outreach) */}
+                {/* Expandable Detail Strip (Account & Tap Card, Expanded-Only Controls, Full Interests & Special Interests, Check-Ins, Staff Activities, Notes, Outreach) */}
                 {isExpanded && (
                   <div className="px-4 pb-4 pt-3 border-t border-stone-100 bg-stone-50/70 rounded-b-2xl space-y-4 text-xs">
+                    {/* Account ID & Tap Card Number Strip */}
+                    <div className="px-3 py-2 rounded-xl bg-white border border-stone-200/80 flex flex-wrap items-center justify-between gap-2">
+                      <div className="flex flex-wrap items-center gap-3">
+                        <span className="inline-flex items-center gap-1.5 text-stone-600">
+                          <span className="text-[10px] font-bold uppercase tracking-wider text-stone-400">
+                            Neon Account ID:
+                          </span>
+                          <span className="font-mono font-bold text-stone-800">#{p.accountId}</span>
+                        </span>
+                        <span className="text-stone-300">•</span>
+                        <span className="inline-flex items-center gap-1.5">
+                          <CreditCard className="w-3.5 h-3.5 text-indigo-500 shrink-0" />
+                          <span className="text-[10px] font-bold uppercase tracking-wider text-stone-400">
+                            Tap Card:
+                          </span>
+                          {p.tapCard ? (
+                            <>
+                              <span className="px-2 py-0.5 rounded-md bg-indigo-50 border border-indigo-200 font-mono font-bold text-indigo-900">
+                                {p.tapCard}
+                              </span>
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  navigator.clipboard
+                                    ?.writeText(p.tapCard || '')
+                                    .then(() => showToast('success', `Copied Tap Card ${p.tapCard}`))
+                                    .catch(() => {});
+                                }}
+                                title="Copy Tap Card number"
+                                className="p-1 rounded-md text-stone-400 hover:text-indigo-700 hover:bg-indigo-50 cursor-pointer"
+                              >
+                                <Copy className="w-3 h-3" />
+                              </button>
+                            </>
+                          ) : (
+                            <span className="text-stone-400 italic">No Tap Card assigned</span>
+                          )}
+                        </span>
+                      </div>
+                    </div>
+
                     {/* Expanded-Only Quick-Edit Controls Bar (automatically holds any inline controls toggled off from Preview) */}
                     {(!previewFields.verified ||
                       !previewFields.funnelStage ||
@@ -5971,6 +6014,22 @@ export function StaffAttendanceReportsTab({
                   <span className="px-2 py-0.5 rounded-full bg-white/15 text-stone-200 font-mono text-[10px] font-bold">
                     ID #{drawerParticipant.accountId}
                   </span>
+                  {drawerParticipant.tapCard && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        navigator.clipboard
+                          ?.writeText(drawerParticipant.tapCard || '')
+                          .then(() => showToast('success', `Copied Tap Card ${drawerParticipant.tapCard}`))
+                          .catch(() => {});
+                      }}
+                      title="Click to copy Tap Card number"
+                      className="px-2 py-0.5 rounded-full bg-indigo-500/25 hover:bg-indigo-500/40 border border-indigo-400/40 text-indigo-100 font-mono text-[10px] font-bold inline-flex items-center gap-1 cursor-pointer transition-colors"
+                    >
+                      <CreditCard className="w-3 h-3" />
+                      <span>{drawerParticipant.tapCard}</span>
+                    </button>
+                  )}
                   {drawerParticipant.isMinor && (
                     <span className="px-2 py-0.5 rounded-full bg-rose-600 text-white text-[10px] font-black uppercase tracking-wider inline-flex items-center gap-1">
                       <ShieldAlert className="w-3 h-3" />
