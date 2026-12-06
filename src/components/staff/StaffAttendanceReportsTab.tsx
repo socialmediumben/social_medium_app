@@ -824,10 +824,13 @@ export function StaffAttendanceReportsTab({
     }
   }, [isOutreachMode, loadOutreachEventsList]);
 
+  const [hasLoadedOutreachClubs, setHasLoadedOutreachClubs] = useState<boolean>(false);
+
   // Load Neon One clubs (check-ins + active club memberships) when in Outreach Reports mode
   const loadOutreachClubsList = useCallback(
     async (forceRefresh = false) => {
       if (!isOutreachMode) return;
+      setHasLoadedOutreachClubs(true);
       setIsLoadingOutreachClubs(true);
       setOutreachClubsError(null);
       try {
@@ -847,10 +850,23 @@ export function StaffAttendanceReportsTab({
   );
 
   useEffect(() => {
-    if (isOutreachMode && activeOutreachReport === 'clubs' && outreachClubs.length === 0 && !isLoadingOutreachClubs) {
+    if (
+      isOutreachMode &&
+      activeOutreachReport === 'clubs' &&
+      !hasLoadedOutreachClubs &&
+      !isLoadingOutreachClubs &&
+      !outreachClubsError
+    ) {
       loadOutreachClubsList(false);
     }
-  }, [isOutreachMode, activeOutreachReport, outreachClubs.length, isLoadingOutreachClubs, loadOutreachClubsList]);
+  }, [
+    isOutreachMode,
+    activeOutreachReport,
+    hasLoadedOutreachClubs,
+    isLoadingOutreachClubs,
+    outreachClubsError,
+    loadOutreachClubsList,
+  ]);
 
   // Lazily fetch registrations for any newly-selected Neon event IDs
   useEffect(() => {

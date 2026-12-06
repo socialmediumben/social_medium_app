@@ -1,4 +1,4 @@
-export const APP_VERSION = '5.9.0';
+export const APP_VERSION = '5.9.1';
 
 export interface ChangelogRelease {
   version: string;
@@ -8,6 +8,15 @@ export interface ChangelogRelease {
 }
 
 export const CHANGELOG: ChangelogRelease[] = [
+  {
+    version: '5.9.1',
+    date: '2026-12-06',
+    title: 'Fix Club Report 500 Error & Infinite Retry Loop',
+    changes: [
+      'Fixed /api/outreach/clubs 500 Error: Imported the missing diffDaysISO helper in neon_kiosk so club check-in recency calculates without throwing a ReferenceError.',
+      'Prevented Infinite Retry Loop on Club Report Errors: Added load-attempt and error guards to the Club Report effect in StaffAttendanceReportsTab so failed fetches surface the error banner cleanly with a manual retry button instead of hammering the backend.',
+    ],
+  },
   {
     version: '5.9.0',
     date: '2026-12-06',
