@@ -49,6 +49,7 @@ import {
   EyeOff,
   Tag,
   Ticket,
+  Layers,
 } from 'lucide-react';
 import {
   MemberProfile,
@@ -65,6 +66,7 @@ import {
   OutreachEventRegistrationsBucket,
 } from '@/lib/types';
 import { SecretBubbleModal } from './SecretBubbleModal';
+import { BulkEditParticipantsModal, BulkEditTab } from './BulkEditParticipantsModal';
 import {
   fetchRetentionReports,
   updateRetentionParticipant,
@@ -475,6 +477,11 @@ export function StaffAttendanceReportsTab({
   // Staff-only Secret Bubble Manager Modal & auxiliary directory lookup for cross-jumping to Active friends
   const [secretBubbleTargetId, setSecretBubbleTargetId] = useState<string | null>(null);
   const [extraContactsById, setExtraContactsById] = useState<Record<string, RetentionParticipant>>({});
+
+  // Multi-row Bulk Selection & Bulk Edit Modal state
+  const [selectedAccountIds, setSelectedAccountIds] = useState<string[]>([]);
+  const [lastSelectedAccountId, setLastSelectedAccountId] = useState<string | null>(null);
+  const [bulkEditModalTab, setBulkEditModalTab] = useState<BulkEditTab | null>(null);
 
   // Per-Staff Personal Templates State
   const [templates, setTemplates] = useState<RetentionMessageTemplate[]>(DEFAULT_MESSAGE_TEMPLATES);
@@ -1058,6 +1065,71 @@ export function StaffAttendanceReportsTab({
       });
     },
     []
+  );
+
+  // Clear row selection when switching retention queues
+  useEffect(() => {
+    setSelectedAccountIds([]);
+    setLastSelectedAccountId(null);
+  }, [activeQueue]);
+
+  const selectedIdSet = useMemo(() => new Set(selectedAccountIds), [selectedAccountIds]);
+
+  const selectedParticipantsList = useMemo(
+    () =>
+      selectedAccountIds
+        .map((id) => participantsById.get(id))
+        .filter((p): p is RetentionParticipant => Boolean(p)),
+    [selectedAccountIds, participantsById]
+  );
+
+  const handleBulkUpdated = useCallback(
+    (
+      updatedList: RetentionParticipant[],
+      updatedSummary: RetentionReportsSummary | null | undefined
+    ) => {
+      if (updatedSummary) {
+        setSummary(updatedSummary);
+      }
+      if (updatedList.length > 0) {
+        const byId = new Map<string, RetentionParticipant>();
+        for (const item of updatedList) {
+          byId.set(item.accountId, item);
+        }
+        setParticipants((prev) => {
+          const next: RetentionParticipant[] = [];
+          for (const p of prev) {
+            const updated = byId.get(p.accountId);
+            if (!updated) {
+              next.push(p);
+              continue;
+            }
+            if (
+              !needsAllAccounts &&
+              (updated.bucket === 'active' ||
+                updated.bucket === 'snoozed' ||
+                updated.bucket === 'nope')
+            ) {
+              continue;
+            }
+            next.push(updated);
+          }
+          return next;
+        });
+        setExtraContactsById((prev) => {
+          const next = { ...prev };
+          for (const item of updatedList) {
+            if (next[item.accountId]) {
+              next[item.accountId] = item;
+            }
+          }
+          return next;
+        });
+      }
+      setSelectedAccountIds([]);
+      setLastSelectedAccountId(null);
+    },
+    [needsAllAccounts]
   );
 
   // Open Personal Template Manager Modal
@@ -3144,25 +3216,143 @@ export function StaffAttendanceReportsTab({
         </div>
       ) : (
         <div className="space-y-2.5">
+          {/* Sticky Bulk Actions Bar (shown whenever 1+ rows are checked) */}
+          {selectedAccountIds.length > 0 && (
+            <div className="sticky top-3 z-30 p-3 rounded-2xl bg-stone-900 text-white shadow-xl border border-indigo-400/40 flex flex-wrap items-center justify-between gap-2.5">
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="px-2.5 py-1 rounded-xl bg-indigo-500 text-white text-xs font-black font-mono inline-flex items-center gap-1.5">
+                  <Layers className="w-3.5 h-3.5" />
+                  <span>{selectedAccountIds.length} selected</span>
+                </span>
+                <span className="text-xs text-stone-300 hidden sm:inline">
+                  Bulk edit in Neon One:
+                </span>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => setBulkEditModalTab('specialInterests')}
+                  className="px-3 py-1.5 rounded-xl bg-amber-400 hover:bg-amber-300 text-stone-950 text-xs font-extrabold inline-flex items-center gap-1.5 cursor-pointer transition-colors"
+                >
+                  <Star className="w-3.5 h-3.5 fill-stone-950" />
+                  <span>Special Interests</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setBulkEditModalTab('funnelStage')}
+                  className="px-2.5 py-1.5 rounded-xl bg-white/10 hover:bg-white/20 text-white border border-white/15 text-xs font-bold cursor-pointer transition-colors"
+                >
+                  Funnel Stage
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setBulkEditModalTab('verified')}
+                  className="px-2.5 py-1.5 rounded-xl bg-white/10 hover:bg-white/20 text-white border border-white/15 text-xs font-bold cursor-pointer transition-colors"
+                >
+                  Verified
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setBulkEditModalTab('minor')}
+                  className="px-2.5 py-1.5 rounded-xl bg-white/10 hover:bg-white/20 text-white border border-white/15 text-xs font-bold cursor-pointer transition-colors"
+                >
+                  Minor
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setBulkEditModalTab('leadStatus')}
+                  className="px-2.5 py-1.5 rounded-xl bg-white/10 hover:bg-white/20 text-white border border-white/15 text-xs font-bold cursor-pointer transition-colors"
+                >
+                  More Fields...
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setSelectedAccountIds([]);
+                    setLastSelectedAccountId(null);
+                  }}
+                  title="Clear selection"
+                  className="px-2 py-1.5 rounded-xl bg-white/5 hover:bg-rose-500/30 text-stone-300 hover:text-white text-xs font-bold inline-flex items-center gap-1 cursor-pointer transition-colors"
+                >
+                  <X className="w-3.5 h-3.5" />
+                  <span className="hidden sm:inline">Clear</span>
+                </button>
+              </div>
+            </div>
+          )}
+
           <div className="flex flex-wrap items-center justify-between gap-2 px-1 text-xs text-stone-500">
-            <span>
-              {needsAllAccounts ? (
-                <>
-                  Showing{' '}
-                  <strong className="text-stone-800">
-                    {(safePage - 1) * CONTACTS_PAGE_SIZE + 1}–
-                    {Math.min(safePage * CONTACTS_PAGE_SIZE, filteredParticipants.length)}
-                  </strong>{' '}
-                  of <strong className="text-stone-800">{filteredParticipants.length}</strong>{' '}
-                  {filteredParticipants.length === 1 ? 'contact' : 'contacts'}
-                </>
-              ) : (
-                <>
-                  Showing <strong className="text-stone-800">{filteredParticipants.length}</strong>{' '}
-                  {filteredParticipants.length === 1 ? 'participant' : 'participants'}
-                </>
-              )}
-            </span>
+            <div className="flex flex-wrap items-center gap-2.5">
+              {/* Select All Shown checkbox */}
+              {(() => {
+                const allDisplayedSelected =
+                  displayedParticipants.length > 0 &&
+                  displayedParticipants.every((item) => selectedIdSet.has(item.accountId));
+                return (
+                  <label className="inline-flex items-center gap-1.5 font-bold text-stone-700 cursor-pointer select-none">
+                    <input
+                      type="checkbox"
+                      checked={allDisplayedSelected}
+                      onChange={() => {
+                        const pageIds = displayedParticipants.map((item) => item.accountId);
+                        if (allDisplayedSelected) {
+                          const pageSet = new Set(pageIds);
+                          setSelectedAccountIds((prev) => prev.filter((id) => !pageSet.has(id)));
+                        } else {
+                          setSelectedAccountIds((prev) => Array.from(new Set([...prev, ...pageIds])));
+                        }
+                      }}
+                      className="w-4 h-4 rounded border-stone-300 text-indigo-600 focus:ring-indigo-500 cursor-pointer"
+                    />
+                    <span>
+                      {needsAllAccounts && totalPages > 1
+                        ? `Select Page (${displayedParticipants.length})`
+                        : `Select All (${displayedParticipants.length})`}
+                    </span>
+                  </label>
+                );
+              })()}
+
+              {needsAllAccounts &&
+                filteredParticipants.length > displayedParticipants.length &&
+                selectedAccountIds.length < Math.min(200, filteredParticipants.length) && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const capIds = filteredParticipants.slice(0, 200).map((item) => item.accountId);
+                      setSelectedAccountIds(capIds);
+                      if (filteredParticipants.length > 200) {
+                        showToast('success', 'Selected the first 200 matching contacts (bulk update cap per batch).');
+                      }
+                    }}
+                    className="px-2 py-0.5 rounded-lg bg-indigo-50 hover:bg-indigo-100 text-indigo-700 border border-indigo-200 text-[11px] font-bold cursor-pointer"
+                  >
+                    Select all {Math.min(200, filteredParticipants.length)} matching
+                  </button>
+                )}
+
+              <span className="text-stone-300">|</span>
+
+              <span>
+                {needsAllAccounts ? (
+                  <>
+                    Showing{' '}
+                    <strong className="text-stone-800">
+                      {(safePage - 1) * CONTACTS_PAGE_SIZE + 1}–
+                      {Math.min(safePage * CONTACTS_PAGE_SIZE, filteredParticipants.length)}
+                    </strong>{' '}
+                    of <strong className="text-stone-800">{filteredParticipants.length}</strong>{' '}
+                    {filteredParticipants.length === 1 ? 'contact' : 'contacts'}
+                  </>
+                ) : (
+                  <>
+                    Showing <strong className="text-stone-800">{filteredParticipants.length}</strong>{' '}
+                    {filteredParticipants.length === 1 ? 'participant' : 'participants'}
+                  </>
+                )}
+              </span>
+            </div>
 
             {needsAllAccounts && totalPages > 1 ? (
               <div className="inline-flex items-center gap-1.5">
@@ -3190,35 +3380,72 @@ export function StaffAttendanceReportsTab({
               </div>
             ) : (
               <span className="hidden sm:inline">
-                Click any check-in pill to expand last 5 check-ins, staff activities &amp; notes
+                Tip: Shift+Click checkboxes to select a range · Click check-in pill to expand
               </span>
             )}
           </div>
 
-          {displayedParticipants.map((p) => {
+          {displayedParticipants.map((p, rowIdx) => {
             const isSaving = Boolean(savingAccountIds[p.accountId]);
             const isExpanded = Boolean(expandedRows[p.accountId]);
+            const isSelected = selectedIdSet.has(p.accountId);
             const hasPhone = Boolean(toE164Phone(p.phone));
             const hasNotes = Boolean(p.staffNotes || p.pinnedNote);
+
+            const handleToggleRowCheckbox = (e: React.MouseEvent<HTMLInputElement>) => {
+              const targetId = p.accountId;
+              if (e.shiftKey && lastSelectedAccountId) {
+                const prevIdx = displayedParticipants.findIndex(
+                  (item) => item.accountId === lastSelectedAccountId
+                );
+                if (prevIdx >= 0) {
+                  const start = Math.min(prevIdx, rowIdx);
+                  const end = Math.max(prevIdx, rowIdx);
+                  const rangeIds = displayedParticipants
+                    .slice(start, end + 1)
+                    .map((item) => item.accountId);
+                  setSelectedAccountIds((prev) => Array.from(new Set([...prev, ...rangeIds])));
+                  setLastSelectedAccountId(targetId);
+                  return;
+                }
+              }
+              setSelectedAccountIds((prev) =>
+                prev.includes(targetId)
+                  ? prev.filter((id) => id !== targetId)
+                  : [...prev, targetId]
+              );
+              setLastSelectedAccountId(targetId);
+            };
 
             return (
               <div
                 key={p.accountId}
-                className={`rounded-2xl bg-white border transition-all shadow-2xs ${
-                  p.isMinor
-                    ? 'border-rose-300 bg-rose-50/25 ring-1 ring-rose-100'
+                className={`rounded-2xl border transition-all shadow-2xs ${
+                  isSelected
+                    ? 'border-indigo-400 bg-indigo-50/40 ring-2 ring-indigo-200'
+                    : p.isMinor
+                    ? 'bg-rose-50/25 border-rose-300 ring-1 ring-rose-100'
                     : p.bucket === 'hot' && p.returnedSinceOutreach
-                    ? 'border-emerald-300 ring-1 ring-emerald-100'
+                    ? 'bg-white border-emerald-300 ring-1 ring-emerald-100'
                     : p.bucket === 'hot' && p.needsFollowUp
-                    ? 'border-amber-300 ring-1 ring-amber-100'
-                    : 'border-stone-200 hover:border-stone-300'
+                    ? 'bg-white border-amber-300 ring-1 ring-amber-100'
+                    : 'bg-white border-stone-200 hover:border-stone-300'
                 }`}
               >
                 {/* Main Row */}
                 <div className="p-3.5 sm:p-4 flex flex-col lg:flex-row lg:items-center justify-between gap-3.5">
-                  {/* Left: Participant Identity + Status Badges */}
+                  {/* Left: Checkbox + Participant Identity + Status Badges */}
                   <div className="min-w-0 flex-1 space-y-1.5">
                     <div className="flex flex-wrap items-center gap-2">
+                      <input
+                        type="checkbox"
+                        aria-label={`Select ${p.name} for bulk edit`}
+                        checked={isSelected}
+                        onClick={handleToggleRowCheckbox}
+                        onChange={() => {}}
+                        title="Select for bulk edit (Shift+Click for range)"
+                        className="w-4 h-4 rounded border-stone-300 text-indigo-600 focus:ring-indigo-500 cursor-pointer shrink-0"
+                      />
                       <span className="font-fredoka font-bold text-base text-stone-900 truncate">
                         {p.name}
                       </span>
@@ -5602,6 +5829,21 @@ export function StaffAttendanceReportsTab({
           onClose={() => setSecretBubbleTargetId(null)}
           onParticipantsUpdated={handleSecretBubbleUpdated}
           onOpenContact={handleJumpToContact}
+          onToast={showToast}
+        />
+      )}
+
+      {/* Multi-Row Bulk Edit Modal */}
+      {bulkEditModalTab && selectedParticipantsList.length > 0 && (
+        <BulkEditParticipantsModal
+          selectedParticipants={selectedParticipantsList}
+          initialTab={bulkEditModalTab}
+          specialInterestOptions={specialInterestOptions}
+          staffDisplayName={staffDisplayName}
+          staffSystemUserId={staffSystemUserId}
+          onSpecialInterestOptionsUpdated={setSpecialInterestOptions}
+          onBulkUpdated={handleBulkUpdated}
+          onClose={() => setBulkEditModalTab(null)}
           onToast={showToast}
         />
       )}

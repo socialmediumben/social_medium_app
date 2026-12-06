@@ -738,4 +738,30 @@ export interface RetentionUpdateResponse {
   error?: string;
 }
 
+export interface RetentionBulkUpdateInput {
+  accountIds: string[];
+  verified?: VerifiedStatus | '';
+  funnelStage?: FunnelStage;
+  minor?: MinorStatus;
+  leadStatus?: LeadStatus;
+  cooldownDays?: number;
+  clearCooldown?: boolean;
+  specialInterests?: string[];
+  specialInterestsAction?: 'add' | 'remove' | 'replace';
+  appendStaffNote?: string;
+  staffName?: string;
+  staffSystemUserId?: string;
+}
+
+export interface RetentionBulkUpdateResponse {
+  success: boolean;
+  totalRequested?: number;
+  updatedCount?: number;
+  failedCount?: number;
+  errors?: Array<{ accountId: string; error: string }>;
+  participants?: RetentionParticipant[];
+  summary?: RetentionReportsSummary | null;
+  error?: string;
+}
+
 

@@ -1,4 +1,4 @@
-export const APP_VERSION = '5.7.0';
+export const APP_VERSION = '5.8.0';
 
 export interface ChangelogRelease {
   version: string;
@@ -8,6 +8,17 @@ export interface ChangelogRelease {
 }
 
 export const CHANGELOG: ChangelogRelease[] = [
+  {
+    version: '5.8.0',
+    date: '2026-12-05',
+    title: 'Multi-Row Selection & Bulk Editing Across All Reporting Tools',
+    changes: [
+      'Multi-Row Selection & Shift+Click Range Select: Added row checkboxes with indigo highlight, Shift+Click range selection, Select Page / Select All Matching (up to 200 per batch), and a sticky Bulk Actions bar across Retention Reports, Outreach Reports, and Contacts.',
+      'Bulk Special Interests (Add / Remove / Replace): Quickly add a Special Interest (e.g. "Maker Melee") to multiple people at once while preserving each person\'s existing Special Interests, remove specific tags, or create a brand-new Special Interest option directly in Neon One from inside the Bulk Edit modal.',
+      'Full Bulk Field Editing: Also supports bulk-updating Funnel Stage (including mandatory Special Interest pairing), Verified (Known/Unknown), Minor Status, Hot/Cold Lead Status (with 30d/90d/365d cooldowns & Neon activity logs), and appending dated Staff Notes without overwriting existing notes.',
+      'Rate-Limit-Safe Neon One Bulk Backend: Added paced server-side batch processing (/api/retention-reports/bulk-update) to update multiple Neon One accounts reliably without triggering API rate limits.',
+    ],
+  },
   {
     version: '5.7.0',
     date: '2026-12-05',

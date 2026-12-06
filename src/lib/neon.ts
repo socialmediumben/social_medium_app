@@ -24,6 +24,8 @@ import {
   RetentionReportsResponse,
   RetentionUpdateInput,
   RetentionUpdateResponse,
+  RetentionBulkUpdateInput,
+  RetentionBulkUpdateResponse,
   RetentionMessageTemplate,
   SpecialInterestOption,
   BuddyBubbleMember,
@@ -4735,6 +4737,34 @@ export async function fetchOutreachEventRegistrations(
       success: false,
       events: {},
       error: err?.message || 'Network error fetching event registrations.',
+    };
+  }
+}
+
+/**
+ * Bulk-updates one or more Neon One fields across multiple selected participants safely.
+ */
+export async function bulkUpdateRetentionParticipants(
+  input: RetentionBulkUpdateInput
+): Promise<RetentionBulkUpdateResponse> {
+  try {
+    const res = await fetch(`${NEON_PROXY_URL}/api/retention-reports/bulk-update`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(input),
+    });
+    const data = await res.json().catch(() => null);
+    if (!res.ok || !data) {
+      return {
+        success: false,
+        error: data?.error || `Bulk update failed (HTTP ${res.status}).`,
+      };
+    }
+    return data;
+  } catch (err: any) {
+    return {
+      success: false,
+      error: err?.message || 'Network error running bulk update in Neon One.',
     };
   }
 }
