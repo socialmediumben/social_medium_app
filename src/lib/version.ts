@@ -1,4 +1,4 @@
-export const APP_VERSION = '5.9.4';
+export const APP_VERSION = '5.10.0';
 
 export interface ChangelogRelease {
   version: string;
@@ -8,6 +8,17 @@ export interface ChangelogRelease {
 }
 
 export const CHANGELOG: ChangelogRelease[] = [
+  {
+    version: '5.10.0',
+    date: '2026-12-06',
+    title: 'Mutual Custom Bubbles & App Feedback / Issue Reporting Portal',
+    changes: [
+      'Mutual Custom Bubbles Across All Members: Adding someone to a custom bubble (e.g., "Movie Night"), editing its name/icon/check-ins, removing a member, leaving a group, or deleting a group now automatically syncs to every member\'s Neon One "Buddy Bubble" field (Field 133) so the bubble immediately appears on everyone\'s profile along with fellow members.',
+      'Atomic Bubble Cloud Sync: Creating or updating custom bubbles sends a single atomic sync request and respects server-propagated removals or deletions during cloud refresh.',
+      'Report Issue / Suggest Idea Modal: Added a global "Feedback" button in the top navigation bar (and "Report Issue / Idea" tile in the mobile More menu) so any member or guest can report bugs or suggest new features with automatic page & version context.',
+      'Developer Feedback Inbox: Added a new "Feedback & Ideas" tab (with live open-count badge) inside the Developer Center to view, filter, update status (Open / In Progress / Resolved / Won\'t Fix), and save internal developer notes—permanently backed by Neon One Activities and excluded from retention check-in counts.',
+    ],
+  },
   {
     version: '5.9.4',
     date: '2026-12-06',

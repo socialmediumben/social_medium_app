@@ -23,11 +23,13 @@ import {
   MoreHorizontal,
   X,
   RefreshCw,
+  MessageSquarePlus,
 } from 'lucide-react';
 import { useAuth } from '@/context/AuthContext';
 import { useDevMode, AppMode } from '@/context/DevModeContext';
 import { APP_VERSION } from '@/lib/version';
 import LevelUpModal from '@/components/LevelUpModal';
+import { openFeedbackModal } from '@/components/FeedbackModal';
 import { awardMemberXp } from '@/lib/gamification';
 import { syncRecentNeonActivitiesForXp } from '@/lib/neon';
 
@@ -220,8 +222,19 @@ export function Navbar() {
           })}
         </nav>
 
-        {/* Right side: Mode Switcher & Tap Card Status */}
+        {/* Right side: Feedback, Mode Switcher & Tap Card Status */}
         <div className="flex items-center gap-2 sm:gap-3">
+          {/* Report Issue / Suggest Idea Button */}
+          <button
+            type="button"
+            onClick={() => openFeedbackModal('bug')}
+            title="Report a Bug or Suggest a New Idea"
+            className="px-2.5 py-1.5 rounded-full bg-stone-100 hover:bg-rose-50 text-stone-600 hover:text-rose-700 border border-stone-200 hover:border-rose-200 text-xs font-semibold flex items-center gap-1.5 transition-colors cursor-pointer"
+          >
+            <MessageSquarePlus className="w-3.5 h-3.5 text-rose-500" />
+            <span className="hidden lg:inline">Feedback</span>
+          </button>
+
           {/* Release Changelog Button */}
           {isDevMode && (
             <div className="flex items-center gap-1.5">
@@ -535,6 +548,26 @@ export function BottomNav() {
                   </Link>
                 );
               })}
+
+              {/* Report Issue / Suggest Idea action tile */}
+              <button
+                type="button"
+                onClick={() => {
+                  setIsMoreOpen(false);
+                  openFeedbackModal('bug');
+                }}
+                className="p-3 rounded-2xl border text-left transition-all flex flex-col justify-between bg-rose-50/70 border-rose-200/80 hover:bg-rose-100/70 text-rose-800 cursor-pointer"
+              >
+                <div className="flex items-center gap-2 mb-1.5">
+                  <div className="p-1.5 rounded-xl bg-rose-500 text-white">
+                    <MessageSquarePlus className="w-4 h-4" />
+                  </div>
+                  <span className="font-bold text-xs truncate">Report Issue / Idea</span>
+                </div>
+                <p className="text-[10px] text-rose-600/90 line-clamp-1">
+                  Report a bug or suggest a feature
+                </p>
+              </button>
             </div>
           </div>
         </>

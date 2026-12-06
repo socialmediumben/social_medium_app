@@ -58,9 +58,11 @@ import {
   Monitor,
   Download,
   Clock,
+  Bug,
 } from 'lucide-react';
 import { useAuth } from '@/context/AuthContext';
 import { useDevMode, AppMode } from '@/context/DevModeContext';
+import { DeveloperFeedbackTab } from '@/components/developer/DeveloperFeedbackTab';
 import {
   getGreetingName,
   MemberProfile,
@@ -110,6 +112,7 @@ import {
   fetchKioskDisplaySettings,
   updateKioskDisplaySettings,
   DEFAULT_KIOSK_DISPLAY_SETTINGS,
+  fetchAppFeedback,
   NEON_PROXY_URL,
 } from '@/lib/neon';
 import {
@@ -159,7 +162,7 @@ interface ToolItem {
   iconSvg: string;
 }
 
-type DevSubTab = 'impersonate' | 'announcements' | 'visibility' | 'impact' | 'give-get' | 'portal-door' | 'kiosk-display' | 'buddy-assets' | 'bubble' | 'store' | 'gamification' | 'icons' | 'system';
+type DevSubTab = 'impersonate' | 'feedback' | 'announcements' | 'visibility' | 'impact' | 'give-get' | 'portal-door' | 'kiosk-display' | 'buddy-assets' | 'bubble' | 'store' | 'gamification' | 'icons' | 'system';
 
 export default function DeveloperPage() {
   const {
@@ -191,6 +194,22 @@ export default function DeveloperPage() {
   } = useDevMode();
 
   const [activeTab, setActiveTab] = useState<DevSubTab>('impersonate');
+  const [openFeedbackCount, setOpenFeedbackCount] = useState<number>(0);
+
+  useEffect(() => {
+    if (!isDevMode) return;
+    let cancelled = false;
+    fetchAppFeedback(false)
+      .then((res) => {
+        if (!cancelled && res.success) {
+          setOpenFeedbackCount(res.openCount);
+        }
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [isDevMode]);
 
   // ==========================================
   // DUAL-MONITOR KIOSK & AMBIENT DISPLAY STATE
@@ -1705,6 +1724,30 @@ export default function DeveloperPage() {
 
         <button
           type="button"
+          onClick={() => setActiveTab('feedback')}
+          className={`px-4 py-2.5 rounded-2xl font-semibold text-xs sm:text-sm flex items-center gap-2 whitespace-nowrap transition-all cursor-pointer ${
+            activeTab === 'feedback'
+              ? 'bg-[#344ea2] text-white shadow-md'
+              : 'bg-white hover:bg-stone-100 text-stone-600 border border-stone-200'
+          }`}
+        >
+          <Bug className="w-4 h-4 text-rose-400" />
+          <span>Feedback & Ideas</span>
+          {openFeedbackCount > 0 && (
+            <span
+              className={`px-1.5 py-0.5 rounded-full text-[10px] font-bold leading-none ${
+                activeTab === 'feedback'
+                  ? 'bg-rose-500 text-white'
+                  : 'bg-rose-100 text-rose-700'
+              }`}
+            >
+              {openFeedbackCount}
+            </span>
+          )}
+        </button>
+
+        <button
+          type="button"
           onClick={() => setActiveTab('announcements')}
           className={`px-4 py-2.5 rounded-2xl font-semibold text-xs sm:text-sm flex items-center gap-2 whitespace-nowrap transition-all cursor-pointer ${
             activeTab === 'announcements'
@@ -1874,6 +1917,13 @@ export default function DeveloperPage() {
           <span>System & Cache</span>
         </button>
       </div>
+
+      {/* ========================================================================= */}
+      {/* TAB: USER FEEDBACK (BUG REPORTS & FEATURE IDEAS)                          */}
+      {/* ========================================================================= */}
+      {activeTab === 'feedback' && (
+        <DeveloperFeedbackTab onOpenCountChange={setOpenFeedbackCount} />
+      )}
 
       {/* ========================================================================= */}
       {/* TAB 1: IMPERSONATION & USER PERSPECTIVE                                   */}

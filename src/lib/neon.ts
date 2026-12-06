@@ -35,6 +35,9 @@ import {
   OutreachEventOption,
   OutreachEventRegistrationsBucket,
   OutreachClubBucket,
+  AppFeedbackItem,
+  AppFeedbackStatus,
+  CreateAppFeedbackInput,
 } from './types';
 import { calculateLevelFromXp } from './gamification';
 import { isSandboxAccount, INITIAL_SANDBOX_MEMBER } from './sandbox';
@@ -4805,6 +4808,110 @@ export async function bulkUpdateRetentionParticipants(
     return {
       success: false,
       error: err?.message || 'Network error running bulk update in Neon One.',
+    };
+  }
+}
+
+// ==========================================
+// APP FEEDBACK (BUG REPORTS & FEATURE IDEAS)
+// ==========================================
+
+export async function submitAppFeedback(
+  input: CreateAppFeedbackInput
+): Promise<{ success: boolean; storedInNeon?: boolean; item?: AppFeedbackItem; error?: string }> {
+  try {
+    const res = await fetch(`${NEON_PROXY_URL}/api/feedback`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(input),
+    });
+    const data = await res.json().catch(() => null);
+    if (!res.ok || !data?.success) {
+      return {
+        success: false,
+        error: data?.error || `Failed to submit feedback (HTTP ${res.status}).`,
+      };
+    }
+    return {
+      success: true,
+      storedInNeon: Boolean(data.storedInNeon),
+      item: data.item,
+    };
+  } catch (err: any) {
+    return {
+      success: false,
+      error: err?.message || 'Network error submitting feedback.',
+    };
+  }
+}
+
+export async function fetchAppFeedback(
+  forceRefresh = false
+): Promise<{
+  success: boolean;
+  items: AppFeedbackItem[];
+  openCount: number;
+  totalCount: number;
+  error?: string;
+}> {
+  try {
+    const res = await fetch(
+      `${NEON_PROXY_URL}/api/feedback${forceRefresh ? '?refresh=true' : ''}`,
+      { cache: 'no-store' }
+    );
+    const data = await res.json().catch(() => null);
+    if (!res.ok || !data?.success) {
+      return {
+        success: false,
+        items: [],
+        openCount: 0,
+        totalCount: 0,
+        error: data?.error || `Failed to load feedback (HTTP ${res.status}).`,
+      };
+    }
+    const items = Array.isArray(data.items) ? data.items : [];
+    return {
+      success: true,
+      items,
+      openCount: typeof data.openCount === 'number' ? data.openCount : items.filter((i: AppFeedbackItem) => i.status === 'open' || i.status === 'in_progress').length,
+      totalCount: typeof data.totalCount === 'number' ? data.totalCount : items.length,
+    };
+  } catch (err: any) {
+    return {
+      success: false,
+      items: [],
+      openCount: 0,
+      totalCount: 0,
+      error: err?.message || 'Network error loading feedback.',
+    };
+  }
+}
+
+export async function updateAppFeedbackStatus(
+  activityId: string,
+  updates: { status?: AppFeedbackStatus; devNotes?: string }
+): Promise<{ success: boolean; item?: AppFeedbackItem; error?: string }> {
+  try {
+    const res = await fetch(
+      `${NEON_PROXY_URL}/api/feedback/${encodeURIComponent(activityId)}`,
+      {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(updates),
+      }
+    );
+    const data = await res.json().catch(() => null);
+    if (!res.ok || !data?.success) {
+      return {
+        success: false,
+        error: data?.error || `Failed to update feedback status (HTTP ${res.status}).`,
+      };
+    }
+    return { success: true, item: data.item };
+  } catch (err: any) {
+    return {
+      success: false,
+      error: err?.message || 'Network error updating feedback.',
     };
   }
 }

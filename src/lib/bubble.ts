@@ -615,7 +615,8 @@ export function loadUserCustomBubbles(accountId?: string | null): CustomBubbleGr
  */
 export function saveUserCustomBubbles(
   accountId: string,
-  groups: CustomBubbleGroup[]
+  groups: CustomBubbleGroup[],
+  options?: { skipCloudSync?: boolean }
 ): void {
   const cleanId = String(accountId).trim();
   if (!cleanId) return;
@@ -631,13 +632,32 @@ export function saveUserCustomBubbles(
       );
 
       // Async cloud sync for authenticated non-sandbox members
-      if (!isSandboxAccount(cleanId)) {
+      if (!isSandboxAccount(cleanId) && !options?.skipCloudSync) {
         syncCustomBubblesToCloud(cleanId, groups).catch(() => {});
       }
     } catch (e) {
       console.warn('Failed to save custom bubbles to localStorage:', e);
     }
   }
+}
+
+/**
+ * Atomically syncs both buddies and customBubbles in a single Neon One POST so
+ * mutual buddy & custom-bubble propagation never races across two separate requests.
+ */
+async function syncFullBubbleStateToCloud(
+  accountId: string,
+  buddies: BuddyBubbleMember[],
+  customBubbles: CustomBubbleGroup[]
+): Promise<void> {
+  if (isSandboxAccount(accountId) || !accountId) return;
+  try {
+    const { saveNeonBuddyBubble } = await import('./neon');
+    await saveNeonBuddyBubble(accountId, {
+      buddies,
+      customBubbles,
+    });
+  } catch (_) {}
 }
 
 /**
@@ -671,10 +691,10 @@ export function createCustomBubble(
   };
 
   const updated = [newGroup, ...currentGroups];
-  saveUserCustomBubbles(cleanCreator, updated);
 
-  // Update bubbleIds for buddies in creator's bubble
+  // Update bubbleIds for buddies in creator's bubble and sync BOTH atomically in one Neon POST
   if (initialMemberIds.length > 0) {
+    saveUserCustomBubbles(cleanCreator, updated, { skipCloudSync: true });
     const buddies = loadBuddyBubble(cleanCreator);
     const updatedBuddies = buddies.map((b) => {
       if (initialMemberIds.includes(b.accountId)) {
@@ -683,7 +703,10 @@ export function createCustomBubble(
       }
       return b;
     });
-    saveBuddyBubble(cleanCreator, updatedBuddies);
+    saveBuddyBubble(cleanCreator, updatedBuddies, { skipCloudSync: true });
+    syncFullBubbleStateToCloud(cleanCreator, updatedBuddies, updated).catch(() => {});
+  } else {
+    saveUserCustomBubbles(cleanCreator, updated);
   }
 
   return newGroup;
@@ -763,9 +786,9 @@ export function addMembersToCustomBubble(
 
   const updatedGroups = [...groups];
   updatedGroups[idx] = updatedGroup;
-  saveUserCustomBubbles(cleanAdmin, updatedGroups);
+  saveUserCustomBubbles(cleanAdmin, updatedGroups, { skipCloudSync: true });
 
-  // Also update buddy records in Big Bubble
+  // Also update buddy records in Big Bubble and sync both atomically to Neon One
   const buddies = loadBuddyBubble(cleanAdmin);
   const updatedBuddies = buddies.map((b) => {
     if (memberAccountIds.includes(b.accountId)) {
@@ -774,7 +797,8 @@ export function addMembersToCustomBubble(
     }
     return b;
   });
-  saveBuddyBubble(cleanAdmin, updatedBuddies);
+  saveBuddyBubble(cleanAdmin, updatedBuddies, { skipCloudSync: true });
+  syncFullBubbleStateToCloud(cleanAdmin, updatedBuddies, updatedGroups).catch(() => {});
 
   return { success: true, bubble: updatedGroup };
 }
@@ -818,19 +842,26 @@ export function removeMemberFromCustomBubble(
     updatedAt: new Date().toISOString(),
   };
 
-  const updatedGroups = [...groups];
-  updatedGroups[idx] = updatedGroup;
-  saveUserCustomBubbles(cleanRequester, updatedGroups);
+  let updatedGroups: CustomBubbleGroup[];
+  if (isSelf) {
+    // Member is leaving this bubble -> remove it from their own list (server propagates removal to remaining members)
+    updatedGroups = groups.filter((g) => g.id !== bubbleId);
+  } else {
+    updatedGroups = [...groups];
+    updatedGroups[idx] = updatedGroup;
+  }
+  saveUserCustomBubbles(cleanRequester, updatedGroups, { skipCloudSync: true });
 
-  // Update buddy record in Big Bubble
+  // Update buddy record in Big Bubble and sync both atomically
   const buddies = loadBuddyBubble(cleanRequester);
   const updatedBuddies = buddies.map((b) => {
-    if (b.accountId.toLowerCase() === cleanMember.toLowerCase()) {
+    if (isSelf || b.accountId.toLowerCase() === cleanMember.toLowerCase()) {
       return { ...b, bubbleIds: (b.bubbleIds || []).filter((id) => id !== bubbleId) };
     }
     return b;
   });
-  saveBuddyBubble(cleanRequester, updatedBuddies);
+  saveBuddyBubble(cleanRequester, updatedBuddies, { skipCloudSync: true });
+  syncFullBubbleStateToCloud(cleanRequester, updatedBuddies, updatedGroups).catch(() => {});
 
   return { success: true, bubble: updatedGroup };
 }
@@ -900,15 +931,16 @@ export function deleteCustomBubble(
   }
 
   const updatedGroups = groups.filter((g) => g.id !== bubbleId);
-  saveUserCustomBubbles(cleanRequester, updatedGroups);
+  saveUserCustomBubbles(cleanRequester, updatedGroups, { skipCloudSync: true });
 
-  // Clean up bubbleIds across all buddies
+  // Clean up bubbleIds across all buddies and sync both atomically
   const buddies = loadBuddyBubble(cleanRequester);
   const updatedBuddies = buddies.map((b) => ({
     ...b,
     bubbleIds: (b.bubbleIds || []).filter((id) => id !== bubbleId),
   }));
-  saveBuddyBubble(cleanRequester, updatedBuddies);
+  saveBuddyBubble(cleanRequester, updatedBuddies, { skipCloudSync: true });
+  syncFullBubbleStateToCloud(cleanRequester, updatedBuddies, updatedGroups).catch(() => {});
 
   return { success: true };
 }
@@ -935,7 +967,7 @@ export function assignBuddyToBubbles(
       bubbleIds: targetBubbleIds,
       isFavorite: isFavorite !== undefined ? isFavorite : updatedBuddies[bIdx].isFavorite,
     };
-    saveBuddyBubble(cleanId, updatedBuddies);
+    saveBuddyBubble(cleanId, updatedBuddies, { skipCloudSync: true });
   }
 
   // 2. Update member lists across custom bubbles
@@ -967,7 +999,8 @@ export function assignBuddyToBubbles(
     return g;
   });
 
-  saveUserCustomBubbles(cleanId, updatedGroups);
+  saveUserCustomBubbles(cleanId, updatedGroups, { skipCloudSync: true });
+  syncFullBubbleStateToCloud(cleanId, updatedBuddies, updatedGroups).catch(() => {});
   return { buddies: updatedBuddies, bubbles: updatedGroups };
 }
 
@@ -1389,25 +1422,40 @@ export async function refreshCustomBubbles(
     const neonRes = await fetchNeonBuddyBubble(accountId);
     if (neonRes.success) {
       const cloudGroups = neonRes.customBubbles || [];
-      let merged = [...currentGroups];
-      let hasLocalChanges = false;
+      const cloudUpdatedAtMs = neonRes.updatedAt ? new Date(neonRes.updatedAt).getTime() : 0;
 
-      cloudGroups.forEach((cg) => {
-        const idx = merged.findIndex((g) => g.id === cg.id);
-        if (idx < 0) {
-          merged.push(cg);
-          hasLocalChanges = true;
-        } else if (new Date(cg.updatedAt) > new Date(merged[idx].updatedAt)) {
-          merged[idx] = cg;
-          hasLocalChanges = true;
+      // Once Neon has stored state for this account, treat Neon as authoritative so
+      // mutual removals / admin deletions propagate cleanly instead of being resurrected
+      // by stale localStorage. Still migrate legacy local-only groups (when cloudUpdatedAtMs === 0)
+      // or brand-new local groups created after the last cloud sync.
+      const mergedMap = new Map<string, CustomBubbleGroup>();
+      for (const cg of cloudGroups) {
+        mergedMap.set(cg.id, cg);
+      }
+
+      let needsPushToNeon = false;
+      for (const lg of currentGroups) {
+        const cloudMatch = mergedMap.get(lg.id);
+        if (!cloudMatch) {
+          const localTimeMs = new Date(lg.updatedAt || lg.createdAt || 0).getTime() || 0;
+          if (!cloudUpdatedAtMs || localTimeMs > cloudUpdatedAtMs + 2000) {
+            mergedMap.set(lg.id, lg);
+            needsPushToNeon = true;
+          }
+        } else {
+          const localTimeMs = new Date(lg.updatedAt || 0).getTime() || 0;
+          const cloudTimeMs = new Date(cloudMatch.updatedAt || 0).getTime() || 0;
+          if (localTimeMs > cloudTimeMs + 2000) {
+            mergedMap.set(lg.id, lg);
+            needsPushToNeon = true;
+          }
         }
-      });
+      }
 
-      // Push any local-only custom bubbles up to Neon One automatically
-      const cloudIds = new Set(cloudGroups.map((g) => g.id));
-      const needsPushToNeon = merged.some((g) => !cloudIds.has(g.id));
+      const merged = Array.from(mergedMap.values());
+      const changed = JSON.stringify(merged) !== JSON.stringify(currentGroups);
 
-      if (hasLocalChanges) {
+      if (changed) {
         if (typeof window !== 'undefined') {
           try {
             localStorage.setItem(getCustomBubbleStorageKey(accountId), JSON.stringify(merged));

@@ -237,14 +237,32 @@ export const BuddyBubbleView: React.FC<BuddyBubbleViewProps> = ({
       return buddies.filter((b) => b.isFavorite);
     }
     if (activeCustomGroup) {
-      return buddies.filter((b) =>
+      const matched = buddies.filter((b) =>
         activeCustomGroup.memberAccountIds.some(
           (id) => id.toLowerCase() === b.accountId.toLowerCase()
         )
       );
+      const matchedIds = new Set(matched.map((b) => b.accountId.toLowerCase()));
+      // Also surface any fellow group members synced from Neon who haven't hydrated into buddies yet
+      const fallbackMembers: BuddyBubbleMember[] = (activeCustomGroup.memberAccountIds || [])
+        .filter((id) => {
+          const low = id.toLowerCase();
+          return low !== accountId.toLowerCase() && !matchedIds.has(low);
+        })
+        .map((id) => ({
+          accountId: id,
+          name: `Maker #${id}`,
+          preferredName: `Maker #${id}`,
+          level: 1,
+          levelBadge: '🌱',
+          levelTitle: 'Bubble Member',
+          bubbleIds: [activeCustomGroup.id],
+          addedAt: activeCustomGroup.createdAt,
+        }));
+      return [...matched, ...fallbackMembers];
     }
     return buddies;
-  }, [buddies, activeBubbleId, activeCustomGroup]);
+  }, [buddies, activeBubbleId, activeCustomGroup, accountId]);
 
   // Filtered buddies matching search
   const filteredBuddies = useMemo(() => {

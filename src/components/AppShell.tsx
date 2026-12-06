@@ -6,6 +6,7 @@ import { Navbar, BottomNav } from '@/components/Navigation';
 import { ImpersonationBanner } from '@/components/ImpersonationBanner';
 import { ChangelogModal } from '@/components/ChangelogModal';
 import { CertificationManagerModal } from '@/components/CertificationManagerModal';
+import { FeedbackModal } from '@/components/FeedbackModal';
 
 export function AppShell({ children }: { children: React.ReactNode }) {
   const pathname = usePathname();
@@ -29,6 +30,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
       <BottomNav />
       <ChangelogModal />
       <CertificationManagerModal />
+      <FeedbackModal />
     </>
   );
 }

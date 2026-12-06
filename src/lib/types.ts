@@ -802,4 +802,42 @@ export interface RetentionBulkUpdateResponse {
   error?: string;
 }
 
+// ==========================================
+// APP FEEDBACK (BUG REPORTS & FEATURE IDEAS)
+// ==========================================
+
+export type AppFeedbackType = 'bug' | 'idea';
+export type AppFeedbackStatus = 'open' | 'in_progress' | 'resolved' | 'wont_fix';
+
+export interface AppFeedbackItem {
+  id: string;
+  source?: 'neon' | 'local';
+  type: AppFeedbackType;
+  status: AppFeedbackStatus;
+  title: string;
+  description: string;
+  pageUrl?: string;
+  appVersion?: string;
+  submitterAccountId?: string;
+  submitterName?: string;
+  submitterEmail?: string;
+  userAgent?: string;
+  devNotes?: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface CreateAppFeedbackInput {
+  type: AppFeedbackType;
+  title: string;
+  description: string;
+  pageUrl?: string;
+  appVersion?: string;
+  submitterAccountId?: string;
+  submitterName?: string;
+  submitterEmail?: string;
+  userAgent?: string;
+}
+
+
 
