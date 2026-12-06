@@ -4747,7 +4747,7 @@ export async function fetchOutreachEventRegistrations(
 
 /**
  * Fetches all Clubs (combining Neon Club Check-In activities and active Neon Club Memberships)
- * grouped into Checked In Today, Active Club Members (not checked in today), Last 30 Days, and Ever.
+ * grouped into Checked In This Week (Last 7 Days), Active Club Members (not checked in this week), Last 30 Days (8-30d), and Ever.
  */
 export async function fetchOutreachClubs(
   forceRefresh = false

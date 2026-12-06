@@ -290,10 +290,10 @@ const CLUB_GROUP_DEFS: Array<{
   accentText: string;
 }> = [
   {
-    key: 'checked_in_today',
-    title: 'Checked In Today',
-    shortLabel: 'Checked In Today',
-    description: 'Everyone who checked in for this club today.',
+    key: 'checked_in_this_week',
+    title: 'Checked In This Week (Last 7 Days)',
+    shortLabel: 'Last 7 Days',
+    description: 'Everyone who checked in for this club within the last 7 days.',
     headerBg: 'bg-emerald-50/90',
     headerBorder: 'border-emerald-300',
     badgeBg: 'bg-emerald-600 text-white',
@@ -301,9 +301,9 @@ const CLUB_GROUP_DEFS: Array<{
   },
   {
     key: 'club_member',
-    title: 'Club Members (Not Checked In Today)',
+    title: 'Club Members (Not Checked In This Week)',
     shortLabel: 'Club Members',
-    description: 'Actively signed up for this club membership in Neon One, but has not checked in today.',
+    description: 'Actively signed up for this club membership in Neon One, but has not checked in during the last 7 days.',
     headerBg: 'bg-cyan-50/90',
     headerBorder: 'border-cyan-300',
     badgeBg: 'bg-cyan-600 text-white',
@@ -311,9 +311,9 @@ const CLUB_GROUP_DEFS: Array<{
   },
   {
     key: 'last_month',
-    title: 'Checked In Last Month (Not Today)',
+    title: 'Checked In Last Month (8–30d)',
     shortLabel: 'Last 30 Days',
-    description: 'Checked in to this club within the past 30 days (not today).',
+    description: 'Checked in to this club 8–30 days ago (not in the last 7 days).',
     headerBg: 'bg-amber-50/90',
     headerBorder: 'border-amber-300',
     badgeBg: 'bg-amber-600 text-white',
@@ -321,9 +321,9 @@ const CLUB_GROUP_DEFS: Array<{
   },
   {
     key: 'ever',
-    title: 'Checked In Ever (Not Today)',
+    title: 'Checked In Ever (31+d)',
     shortLabel: 'Earlier (31+d)',
-    description: 'Checked in to this club previously (more than 30 days ago, not today).',
+    description: 'Checked in to this club previously (more than 30 days ago).',
     headerBg: 'bg-purple-50/80',
     headerBorder: 'border-purple-200',
     badgeBg: 'bg-purple-600 text-white',
@@ -332,23 +332,46 @@ const CLUB_GROUP_DEFS: Array<{
 ];
 
 const CLUB_GROUP_PRIORITY: Record<OutreachClubGroupKey, number> = {
-  checked_in_today: 0,
+  checked_in_this_week: 0,
   club_member: 1,
   last_month: 2,
   ever: 3,
 };
 
+function isClubRecordCheckedInThisWeek(rec: OutreachClubAccountRecord): boolean {
+  if (typeof rec.checkedInThisWeek === 'boolean') return rec.checkedInThisWeek;
+  if (rec.checkedInToday) return true;
+  return rec.daysSinceLastClubCheckIn !== null && rec.daysSinceLastClubCheckIn >= 0 && rec.daysSinceLastClubCheckIn <= 7;
+}
+
+function resolveClubRecordGroup(rec: OutreachClubAccountRecord): OutreachClubGroupKey {
+  if (isClubRecordCheckedInThisWeek(rec) || rec.group === 'checked_in_this_week' || rec.group === 'checked_in_today') {
+    return 'checked_in_this_week';
+  }
+  if (rec.isActiveClubMember) {
+    return 'club_member';
+  }
+  if (
+    rec.daysSinceLastClubCheckIn !== null &&
+    rec.daysSinceLastClubCheckIn > 7 &&
+    rec.daysSinceLastClubCheckIn <= 30
+  ) {
+    return 'last_month';
+  }
+  return 'ever';
+}
+
 interface AggregatedAccountClubMatch {
   accountId: string;
   group: OutreachClubGroupKey;
-  clubs: Array<OutreachClubAccountRecord & { clubId: string; clubName: string }>;
+  clubs: Array<OutreachClubAccountRecord & { clubId: string; clubName: string; checkedInThisWeek: boolean }>;
   totalClubCheckIns: number;
   lastClubCheckInDate: string | null;
   lastClubCheckInDateFormatted: string;
   daysSinceLastClubCheckIn: number | null;
   primaryClubName: string;
   isActiveClubMember: boolean;
-  checkedInToday: boolean;
+  checkedInThisWeek: boolean;
 }
 
 const FUNNEL_STAGE_OPTIONS: Array<{ value: FunnelStage; label: string }> = [
@@ -962,11 +985,13 @@ export function StaffAttendanceReportsTab({
 
       for (const rec of club.records) {
         const existing = map.get(rec.accountId);
-        const item = { ...rec, clubId: club.id, clubName: club.name };
+        const recCheckedInThisWeek = isClubRecordCheckedInThisWeek(rec);
+        const recGroup = resolveClubRecordGroup(rec);
+        const item = { ...rec, group: recGroup, checkedInThisWeek: recCheckedInThisWeek, clubId: club.id, clubName: club.name };
         if (!existing) {
           map.set(rec.accountId, {
             accountId: rec.accountId,
-            group: rec.group,
+            group: recGroup,
             clubs: [item],
             totalClubCheckIns: rec.clubCheckInCount,
             lastClubCheckInDate: rec.lastClubCheckInDate,
@@ -974,15 +999,15 @@ export function StaffAttendanceReportsTab({
             daysSinceLastClubCheckIn: rec.daysSinceLastClubCheckIn,
             primaryClubName: club.name,
             isActiveClubMember: rec.isActiveClubMember,
-            checkedInToday: rec.checkedInToday,
+            checkedInThisWeek: recCheckedInThisWeek,
           });
         } else {
           existing.clubs.push(item);
           existing.totalClubCheckIns += rec.clubCheckInCount;
           existing.isActiveClubMember = existing.isActiveClubMember || rec.isActiveClubMember;
-          existing.checkedInToday = existing.checkedInToday || rec.checkedInToday;
-          if (CLUB_GROUP_PRIORITY[rec.group] < CLUB_GROUP_PRIORITY[existing.group]) {
-            existing.group = rec.group;
+          existing.checkedInThisWeek = existing.checkedInThisWeek || recCheckedInThisWeek;
+          if (CLUB_GROUP_PRIORITY[recGroup] < CLUB_GROUP_PRIORITY[existing.group]) {
+            existing.group = recGroup;
           }
           if (
             rec.lastClubCheckInDate &&
@@ -1677,31 +1702,32 @@ export function StaffAttendanceReportsTab({
     const map = new Map<
       string,
       {
-        todayCount: number;
-        memberNotTodayCount: number;
+        thisWeekCount: number;
+        memberNotThisWeekCount: number;
         lastMonthCount: number;
         everCount: number;
         total: number;
       }
     >();
     for (const club of outreachClubs) {
-      let todayCount = 0;
-      let memberNotTodayCount = 0;
+      let thisWeekCount = 0;
+      let memberNotThisWeekCount = 0;
       let lastMonthCount = 0;
       let everCount = 0;
       for (const rec of club.records) {
         if (!allowedIds.has(rec.accountId)) continue;
-        if (rec.group === 'checked_in_today') todayCount++;
-        else if (rec.group === 'club_member') memberNotTodayCount++;
-        else if (rec.group === 'last_month') lastMonthCount++;
+        const resolvedGroup = resolveClubRecordGroup(rec);
+        if (resolvedGroup === 'checked_in_this_week') thisWeekCount++;
+        else if (resolvedGroup === 'club_member') memberNotThisWeekCount++;
+        else if (resolvedGroup === 'last_month') lastMonthCount++;
         else everCount++;
       }
       map.set(club.id, {
-        todayCount,
-        memberNotTodayCount,
+        thisWeekCount,
+        memberNotThisWeekCount,
         lastMonthCount,
         everCount,
-        total: todayCount + memberNotTodayCount + lastMonthCount + everCount,
+        total: thisWeekCount + memberNotThisWeekCount + lastMonthCount + everCount,
       });
     }
     return map;
@@ -2023,7 +2049,7 @@ export function StaffAttendanceReportsTab({
   // 4-group bucketing for Club Report (preserves listSort within each group)
   const groupedClubParticipants = useMemo(() => {
     const buckets: Record<OutreachClubGroupKey, RetentionParticipant[]> = {
-      checked_in_today: [],
+      checked_in_this_week: [],
       club_member: [],
       last_month: [],
       ever: [],
@@ -2040,7 +2066,7 @@ export function StaffAttendanceReportsTab({
   const orderedClubParticipants = useMemo(() => {
     if (!isClubReportActive) return [];
     return [
-      ...groupedClubParticipants.checked_in_today,
+      ...groupedClubParticipants.checked_in_this_week,
       ...groupedClubParticipants.club_member,
       ...groupedClubParticipants.last_month,
       ...groupedClubParticipants.ever,
@@ -2146,7 +2172,7 @@ export function StaffAttendanceReportsTab({
             ) : isOutreachMode ? (
               isClubReportActive ? (
                 <>
-                  Filter by <strong>Club</strong> to view grouped lists of who <strong>checked in today</strong>, active <strong>club members</strong> not yet checked in today, <strong>last month&apos;s attendees</strong>, and <strong>past club visitors</strong> (excluding Nope).
+                  Filter by <strong>Club</strong> to view grouped lists of who <strong>checked in this week (last 7 days)</strong>, active <strong>club members</strong> not yet checked in this week, <strong>last month&apos;s attendees</strong>, and <strong>past club visitors</strong> (excluding Nope).
                 </>
               ) : (
                 <>
@@ -2977,8 +3003,8 @@ export function StaffAttendanceReportsTab({
                   </h3>
                   <p className="text-xs text-stone-500">
                     Select a <strong>Club</strong> (or multiple clubs) to view attendees grouped by{' '}
-                    <strong>Checked In Today</strong>, <strong>Club Members (not here today)</strong>,{' '}
-                    <strong>Checked In Last Month</strong>, and <strong>Checked In Ever</strong>.{' '}
+                    <strong>Checked In This Week (Last 7 Days)</strong>, <strong>Club Members (not here this week)</strong>,{' '}
+                    <strong>Checked In Last Month (8–30d)</strong>, and <strong>Checked In Ever</strong>.{' '}
                     <span className="text-stone-600 font-semibold">Nope accounts are always excluded.</span>
                   </p>
                 </div>
@@ -3115,14 +3141,14 @@ export function StaffAttendanceReportsTab({
                                 <span className="truncate">{club.name}</span>
                               </div>
                               <div className="flex items-center gap-1 shrink-0 font-mono text-[10px]">
-                                {(stats?.todayCount ?? 0) > 0 && (
+                                {(stats?.thisWeekCount ?? 0) > 0 && (
                                   <span className="px-1.5 py-0.2 rounded bg-emerald-100 text-emerald-800 font-bold">
-                                    {stats?.todayCount} today
+                                    {stats?.thisWeekCount} last 7d
                                   </span>
                                 )}
                                 <span
                                   className="px-1.5 py-0.2 rounded bg-cyan-100 text-cyan-900 font-bold"
-                                  title="Active Club Members (not checked in today)"
+                                  title="Active Club Members (not checked in this week)"
                                 >
                                   {club.activeMemberCount} mbr
                                 </span>
@@ -3767,8 +3793,8 @@ export function StaffAttendanceReportsTab({
             </h3>
             <p className="text-xs sm:text-sm text-stone-500 max-w-xl mx-auto">
               Pick any club below to see everyone grouped into{' '}
-              <strong>Checked In Today</strong>, <strong>Active Club Members (not today)</strong>,{' '}
-              <strong>Checked In Last Month</strong>, and <strong>Checked In Ever</strong> — always excluding Nope.
+              <strong>Checked In This Week (Last 7 Days)</strong>, <strong>Active Club Members (not this week)</strong>,{' '}
+              <strong>Checked In Last Month (8–30d)</strong>, and <strong>Checked In Ever</strong> — always excluding Nope.
             </p>
           </div>
 
@@ -3799,15 +3825,15 @@ export function StaffAttendanceReportsTab({
                     <div className="flex flex-wrap gap-1.5 text-[10px] font-bold">
                       <span
                         className={`px-2 py-0.5 rounded-full border ${
-                          (stats?.todayCount ?? 0) > 0
+                          (stats?.thisWeekCount ?? 0) > 0
                             ? 'bg-emerald-100 text-emerald-900 border-emerald-300'
                             : 'bg-stone-100 text-stone-500 border-stone-200'
                         }`}
                       >
-                        Today: {stats?.todayCount ?? 0}
+                        Last 7d: {stats?.thisWeekCount ?? 0}
                       </span>
                       <span className="px-2 py-0.5 rounded-full bg-cyan-100 text-cyan-900 border border-cyan-200">
-                        Members: {stats?.memberNotTodayCount ?? 0}
+                        Members: {stats?.memberNotThisWeekCount ?? 0}
                       </span>
                       <span className="px-2 py-0.5 rounded-full bg-amber-100 text-amber-900 border border-amber-200">
                         Last 30d: {stats?.lastMonthCount ?? 0}
@@ -4358,9 +4384,9 @@ export function StaffAttendanceReportsTab({
                           >
                             <Award className="w-2.5 h-2.5 text-cyan-700" />
                             <span>{c.clubName}</span>
-                            {c.checkedInToday && (
+                            {c.checkedInThisWeek && (
                               <span className="px-1.5 py-0.2 rounded-full bg-emerald-600 text-white text-[9px] font-black">
-                                Checked In Today
+                                Checked In This Week
                               </span>
                             )}
                             {c.isActiveClubMember && (

@@ -1,4 +1,4 @@
-export const APP_VERSION = '5.10.0';
+export const APP_VERSION = '5.10.1';
 
 export interface ChangelogRelease {
   version: string;
@@ -8,6 +8,14 @@ export interface ChangelogRelease {
 }
 
 export const CHANGELOG: ChangelogRelease[] = [
+  {
+    version: '5.10.1',
+    date: '2026-12-06',
+    title: 'Club Report Updated to "Checked In This Week (Last 7 Days)"',
+    changes: [
+      '7-Day Club Check-In Window: Updated the top priority tier in the Club Outreach Report from "Checked In Today" to "Checked In This Week (Last 7 Days)" (0–7 days ago), with subsequent tiers cleanly split into Active Club Members (not checked in this week), Checked In Last Month (8–30 days), and Checked In Ever (31+ days).',
+    ],
+  },
   {
     version: '5.10.0',
     date: '2026-12-06',
