@@ -52,12 +52,15 @@ import {
   Layers,
   Award,
   CreditCard,
+  UserPlus,
+  Coins,
 } from 'lucide-react';
 import {
   MemberProfile,
   VerifiedStatus,
   MinorStatus,
   FunnelStage,
+  NeonSystemUser,
   RetentionParticipant,
   RetentionReportsSummary,
   RetentionUpdateInput,
@@ -72,6 +75,8 @@ import {
 } from '@/lib/types';
 import { SecretBubbleModal } from './SecretBubbleModal';
 import { BulkEditParticipantsModal, BulkEditTab } from './BulkEditParticipantsModal';
+import { CreateParticipantModal } from './CreateParticipantModal';
+import { RewardBuddyBucksModal } from './RewardBuddyBucksModal';
 import {
   fetchRetentionReports,
   updateRetentionParticipant,
@@ -643,6 +648,12 @@ export function StaffAttendanceReportsTab({
 
   // Staff System User ID resolution (for Neon activity attribution)
   const [staffSystemUserId, setStaffSystemUserId] = useState<string | undefined>(undefined);
+  const [neonSystemUsers, setNeonSystemUsers] = useState<NeonSystemUser[]>([]);
+
+  // Create New Participant Account Modal & Reward Buddy Bucks Modal state
+  const [isCreateAccountModalOpen, setIsCreateAccountModalOpen] = useState<boolean>(false);
+  const [createAccountPrefill, setCreateAccountPrefill] = useState<string>('');
+  const [rewardBucksTargetId, setRewardBucksTargetId] = useState<string | null>(null);
 
   // Toast feedback
   const [toast, setToast] = useState<{ type: 'success' | 'error'; message: string } | null>(null);
@@ -738,6 +749,7 @@ export function StaffAttendanceReportsTab({
     if (!staffMember) return;
     fetchNeonSystemUsers()
       .then((users) => {
+        setNeonSystemUsers(users || []);
         const last = (staffMember.lastName || '').trim().toLowerCase();
         const first = (staffMember.firstName || '').trim().toLowerCase();
         const pref = (staffMember.preferredName || '').trim().toLowerCase();
@@ -1282,6 +1294,11 @@ export function StaffAttendanceReportsTab({
   const secretBubbleTarget = useMemo(
     () => (secretBubbleTargetId ? participantsById.get(secretBubbleTargetId) || null : null),
     [participantsById, secretBubbleTargetId]
+  );
+
+  const rewardBucksTarget = useMemo(
+    () => (rewardBucksTargetId ? participantsById.get(rewardBucksTargetId) || null : null),
+    [participantsById, rewardBucksTargetId]
   );
 
   // Jump straight to any connected Buddy or Secret Bubble contact's Outreach drawer (loads from cached directory if not in current queue)
@@ -2236,6 +2253,20 @@ export function StaffAttendanceReportsTab({
         </div>
 
         <div className="flex flex-wrap items-center gap-2 self-start lg:self-auto shrink-0">
+          {isContactsMode && (
+            <button
+              type="button"
+              onClick={() => {
+                setCreateAccountPrefill(searchQuery.trim());
+                setIsCreateAccountModalOpen(true);
+              }}
+              className="px-3.5 py-2 rounded-xl text-xs font-extrabold bg-teal-400 hover:bg-teal-300 text-stone-950 shadow-sm flex items-center gap-1.5 transition-colors cursor-pointer"
+            >
+              <UserPlus className="w-3.5 h-3.5" />
+              <span>New Participant</span>
+            </button>
+          )}
+
           <button
             type="button"
             onClick={openTemplateManager}
@@ -3969,6 +4000,23 @@ export function StaffAttendanceReportsTab({
               Show All Ages ({hiddenClubMinorsCount} Minor{hiddenClubMinorsCount === 1 ? '' : 's'})
             </button>
           )}
+          {isContactsMode && (
+            <button
+              type="button"
+              onClick={() => {
+                setCreateAccountPrefill(searchQuery.trim());
+                setIsCreateAccountModalOpen(true);
+              }}
+              className="mt-2 px-4 py-2 rounded-xl bg-teal-600 hover:bg-teal-700 text-white text-xs font-bold cursor-pointer inline-flex items-center gap-1.5"
+            >
+              <UserPlus className="w-3.5 h-3.5" />
+              <span>
+                {searchQuery.trim()
+                  ? `Create New Account for "${searchQuery.trim()}"`
+                  : 'Create New Participant Account'}
+              </span>
+            </button>
+          )}
           {!needsAllAccounts && verifiedFilter === 'Known' && queueVerifiedCounts.unknown > 0 && (
             <button
               type="button"
@@ -4845,6 +4893,17 @@ export function StaffAttendanceReportsTab({
                       </button>
                     )}
 
+                    {/* Reward Buddy Bucks Quick Action */}
+                    <button
+                      type="button"
+                      onClick={() => setRewardBucksTargetId(p.accountId)}
+                      title={`Reward Buddy Bucks to ${p.name} (logs Neon One activity)`}
+                      className="px-2.5 py-1.5 rounded-xl bg-amber-100 hover:bg-amber-200 text-amber-950 border border-amber-300 text-xs font-bold inline-flex items-center gap-1 transition-colors cursor-pointer"
+                    >
+                      <Coins className="w-3.5 h-3.5 text-amber-600" />
+                      <span className="hidden sm:inline">Reward BB</span>
+                    </button>
+
                     {/* Primary Google Voice Outreach Drawer CTA */}
                     <button
                       type="button"
@@ -4902,7 +4961,28 @@ export function StaffAttendanceReportsTab({
                             <span className="text-stone-400 italic">No Tap Card assigned</span>
                           )}
                         </span>
+                        <span className="text-stone-300">•</span>
+                        <span className="inline-flex items-center gap-1.5">
+                          <Coins className="w-3.5 h-3.5 text-amber-500 shrink-0" />
+                          <span className="text-[10px] font-bold uppercase tracking-wider text-stone-400">
+                            Buddy Bucks:
+                          </span>
+                          <span className="px-2 py-0.5 rounded-md bg-amber-50 border border-amber-200 font-mono font-bold text-amber-900">
+                            {p.buddyBucks !== undefined && p.buddyBucks !== null
+                              ? `${p.buddyBucks} BB`
+                              : '50 BB (starter)'}
+                          </span>
+                        </span>
                       </div>
+
+                      <button
+                        type="button"
+                        onClick={() => setRewardBucksTargetId(p.accountId)}
+                        className="px-3 py-1.5 rounded-xl bg-amber-500 hover:bg-amber-600 text-stone-950 text-xs font-extrabold inline-flex items-center gap-1.5 shadow-2xs transition-colors cursor-pointer shrink-0"
+                      >
+                        <Coins className="w-3.5 h-3.5" />
+                        <span>Reward Buddy Bucks</span>
+                      </button>
                     </div>
 
                     {/* Expanded-Only Quick-Edit Controls Bar (automatically holds any inline controls toggled off from Preview) */}
@@ -6058,6 +6138,20 @@ export function StaffAttendanceReportsTab({
                       <span>{drawerParticipant.tapCard}</span>
                     </button>
                   )}
+                  <button
+                    type="button"
+                    onClick={() => setRewardBucksTargetId(drawerParticipant.accountId)}
+                    title="Reward Buddy Bucks & log Neon One activity"
+                    className="px-2.5 py-0.5 rounded-full bg-amber-400 hover:bg-amber-300 text-stone-950 text-[10px] font-black inline-flex items-center gap-1 cursor-pointer transition-colors shadow-2xs"
+                  >
+                    <Coins className="w-3 h-3" />
+                    <span>
+                      {drawerParticipant.buddyBucks !== undefined &&
+                      drawerParticipant.buddyBucks !== null
+                        ? `${drawerParticipant.buddyBucks} BB · Reward`
+                        : 'Reward Buddy Bucks'}
+                    </span>
+                  </button>
                   {drawerParticipant.isMinor && (
                     <span className="px-2 py-0.5 rounded-full bg-rose-600 text-white text-[10px] font-black uppercase tracking-wider inline-flex items-center gap-1">
                       <ShieldAlert className="w-3 h-3" />
@@ -6888,6 +6982,58 @@ export function StaffAttendanceReportsTab({
           onToast={showToast}
         />
       )}
+
+      {/* Create New Participant Account Modal (Tours & Walk-In Intake) */}
+      <CreateParticipantModal
+        isOpen={isCreateAccountModalOpen}
+        onClose={() => setIsCreateAccountModalOpen(false)}
+        initialSearchText={createAccountPrefill}
+        existingParticipants={participants}
+        selfInterestOptions={selfInterestOptions}
+        specialInterestOptions={specialInterestOptions}
+        staffDisplayName={staffDisplayName}
+        defaultStaffSystemUserId={staffSystemUserId}
+        systemUsers={neonSystemUsers}
+        onAccountCreated={(created, updatedSummary) => {
+          applyServerUpdate(created.accountId, created, updatedSummary);
+          showToast(
+            'success',
+            `Created Neon One account #${created.accountId} for ${created.name}!`
+          );
+        }}
+        onOpenRewardBucks={(p) => setRewardBucksTargetId(p.accountId)}
+        onOpenContactDrawer={(p) => openDrawer(p)}
+      />
+
+      {/* Reward Buddy Bucks Modal (Patches Neon Field 121 + Logs Attributed Staff Activity) */}
+      <RewardBuddyBucksModal
+        participant={rewardBucksTarget}
+        onClose={() => setRewardBucksTargetId(null)}
+        staffDisplayName={staffDisplayName}
+        defaultStaffSystemUserId={staffSystemUserId}
+        systemUsers={neonSystemUsers}
+        onRewarded={(res) => {
+          if (res.participant) {
+            applyServerUpdate(res.accountId, res.participant, res.summary);
+          } else {
+            setParticipants((prev) =>
+              prev.map((item) =>
+                item.accountId === res.accountId
+                  ? { ...item, buddyBucks: res.newBalance }
+                  : item
+              )
+            );
+          }
+          showToast(
+            'success',
+            `🪙 Awarded +${res.amountAwarded} Buddy Bucks to ${
+              rewardBucksTarget?.name || `#${res.accountId}`
+            } (Balance: ${res.newBalance} BB)${
+              res.activityLogged ? ' & logged Neon One activity!' : '!'
+            }`
+          );
+        }}
+      />
     </div>
   );
 }

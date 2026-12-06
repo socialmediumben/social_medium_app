@@ -139,7 +139,7 @@ function StaffPageContent() {
               : activeTab === 'outreach'
               ? 'Find community members by Neon Event sign-ups, Interests & Special Interests, or run the grouped Club Report.'
               : activeTab === 'contacts'
-              ? 'Browse and search every Neon One contact with check-ins, staff notes, recent activities, and Google Voice outreach.'
+              ? 'Browse every Neon One contact, create new participant accounts on tours, reward Buddy Bucks, and reach out via Google Voice.'
               : activeTab === 'activity'
               ? 'Log safety walkthroughs, tool certifications, incident reports, and member notes.'
               : 'Review, accept, or decline makerspace tool and machine certification requests.'}

@@ -1,4 +1,4 @@
-export const APP_VERSION = '5.10.1';
+export const APP_VERSION = '5.11.0';
 
 export interface ChangelogRelease {
   version: string;
@@ -8,6 +8,17 @@ export interface ChangelogRelease {
 }
 
 export const CHANGELOG: ChangelogRelease[] = [
+  {
+    version: '5.11.0',
+    date: '2026-12-06',
+    title: 'Staff Account Creation (Tour Intake) & Buddy Bucks Reward System',
+    changes: [
+      'Create New Participant Accounts in Contacts (/staff?tab=contacts -> "+ New Participant"): Staff can now create brand-new Neon One Individual Accounts right from the app during tours or walk-ins — complete with name, preferred name, pronouns, email, mobile phone, live duplicate detection, Verified/Minor/Funnel Stage, Interests & Special Interests, Tap Card #, starter Buddy Bucks, Staff Notes, and an optional Neon One Tour/Visit Activity attached to both the new account and the staff member.',
+      'Smart Empty-Search Shortcut: Searching Contacts for someone who isn\'t in Neon One yet surfaces a 1-click "Create New Account for ..." button that pre-fills their name, email, or phone.',
+      'Staff "Reward Buddy Bucks" System: Award any number of Buddy Bucks (quick presets +5 / +10 / +25 / +50 / +100 or custom amount) directly from any contact row, expanded contact card, or slide-over Contact Drawer — displaying live Buddy Bucks balances (Field 121) and preserving the 50 BB starter grant for new accounts.',
+      'Permanent Neon One Reward Audit Trail: Every Buddy Bucks reward automatically updates Neon One Field 121 and creates a completed Neon One Activity attached to BOTH the participant account and the awarding staff member (recording Buddy Bucks awarded, balance change, event category, and interaction notes), immediately visible under Recent Staff Activities.',
+    ],
+  },
   {
     version: '5.10.1',
     date: '2026-12-06',

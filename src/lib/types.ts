@@ -681,6 +681,7 @@ export interface RetentionParticipant {
   interests: string[];
   customInterests?: string;
   tapCard?: string;
+  buddyBucks?: number | null;
   buddyBubble?: ParticipantBuddyBubble;
   secretBubble?: SecretBubbleConnection[];
   totalCheckIns: number;
@@ -840,6 +841,65 @@ export interface CreateAppFeedbackInput {
   submitterName?: string;
   submitterEmail?: string;
   userAgent?: string;
+}
+
+// ==========================================
+// STAFF ACCOUNT CREATION & BUDDY BUCKS REWARDS
+// ==========================================
+
+export interface CreateStaffParticipantInput {
+  firstName: string;
+  lastName: string;
+  preferredName?: string;
+  genderCode?: string;
+  email?: string;
+  phone?: string;
+  verified?: VerifiedStatus | '';
+  minor?: MinorStatus;
+  funnelStage?: FunnelStage;
+  interests?: string[];
+  specialInterests?: string[];
+  tapCard?: string;
+  staffNotes?: string;
+  initialBuddyBucks?: number;
+  logTourActivity?: boolean;
+  tourActivitySubject?: string;
+  tourActivityNote?: string;
+  staffName?: string;
+  staffSystemUserId?: string;
+}
+
+export interface CreateStaffParticipantResponse {
+  success: boolean;
+  accountId?: string;
+  activityId?: string | null;
+  participant?: RetentionParticipant | null;
+  summary?: RetentionReportsSummary | null;
+  error?: string;
+}
+
+export interface RewardBuddyBucksInput {
+  accountId: string;
+  amount: number;
+  eventCategory?: string;
+  reason?: string;
+  staffName?: string;
+  staffSystemUserId?: string;
+}
+
+export interface RewardBuddyBucksResponse {
+  success: boolean;
+  accountId?: string;
+  amountAwarded?: number;
+  previousBalance?: number;
+  newBalance?: number;
+  usedStarterBalance?: boolean;
+  activityId?: string | null;
+  activityLogged?: boolean;
+  activitySubject?: string;
+  participant?: RetentionParticipant | null;
+  summary?: RetentionReportsSummary | null;
+  error?: string;
 }
 
 

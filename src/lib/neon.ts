@@ -38,6 +38,10 @@ import {
   AppFeedbackItem,
   AppFeedbackStatus,
   CreateAppFeedbackInput,
+  CreateStaffParticipantInput,
+  CreateStaffParticipantResponse,
+  RewardBuddyBucksInput,
+  RewardBuddyBucksResponse,
 } from './types';
 import { calculateLevelFromXp } from './gamification';
 import { isSandboxAccount, INITIAL_SANDBOX_MEMBER } from './sandbox';
@@ -4912,6 +4916,70 @@ export async function updateAppFeedbackStatus(
     return {
       success: false,
       error: err?.message || 'Network error updating feedback.',
+    };
+  }
+}
+
+/**
+ * Staff-only: Creates a brand-new Neon One Individual Account (e.g. during a tour or walk-in)
+ * with initial custom fields and an optional tour/intake activity attached to both the new
+ * account and the staff member.
+ */
+export async function createStaffParticipantAccount(
+  input: CreateStaffParticipantInput
+): Promise<CreateStaffParticipantResponse> {
+  try {
+    const res = await fetch(`${NEON_PROXY_URL}/api/staff/accounts/create`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(input),
+    });
+    const data = await res.json().catch(() => null);
+    if (!res.ok || !data?.success) {
+      return {
+        success: false,
+        error: data?.error || `Failed to create Neon One account (HTTP ${res.status}).`,
+      };
+    }
+    return data;
+  } catch (err: any) {
+    return {
+      success: false,
+      error: err?.message || 'Network error creating Neon One account.',
+    };
+  }
+}
+
+/**
+ * Staff-only: Rewards Buddy Bucks to a participant in Neon One (Field 121) and logs a permanent
+ * Neon One Activity attached to both the participant account and the awarding staff member.
+ */
+export async function rewardParticipantBuddyBucks(
+  input: RewardBuddyBucksInput
+): Promise<RewardBuddyBucksResponse> {
+  try {
+    const res = await fetch(`${NEON_PROXY_URL}/api/staff/buddy-bucks/reward`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(input),
+    });
+    const data = await res.json().catch(() => null);
+    if (!res.ok || !data?.success) {
+      return {
+        success: false,
+        error: data?.error || `Failed to reward Buddy Bucks (HTTP ${res.status}).`,
+      };
+    }
+    if (typeof window !== 'undefined' && data.accountId && typeof data.newBalance === 'number') {
+      try {
+        localStorage.setItem(`sm_buddy_bucks_${data.accountId}`, String(data.newBalance));
+      } catch (_) {}
+    }
+    return data;
+  } catch (err: any) {
+    return {
+      success: false,
+      error: err?.message || 'Network error rewarding Buddy Bucks.',
     };
   }
 }
