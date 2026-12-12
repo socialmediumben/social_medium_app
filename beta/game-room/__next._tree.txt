@@ -1,7 +1,0 @@
-:HL["/beta/_next/static/media/1e41be92c43b3255-s.p.woff2","font",{"crossOrigin":"","type":"font/woff2"}]
-:HL["/beta/_next/static/media/bca7023bf625e650-s.p.woff2","font",{"crossOrigin":"","type":"font/woff2"}]
-:HL["/beta/_next/static/css/42299a0411f24ddf.css","style"]
-:HL["/beta/_next/static/css/7f4400838accbfc6.css","style"]
-2:[["children",{"s":"__PAGE__","h":160}]]
-1:[["children",{"s":"game-room","h":96,"c":"$Q2"}]]
-0:{"b":"lRi_Lj9rv1XDoQ_VSAujq","t":{"t":{"s":"","h":80,"c":"$Q1"}}}
