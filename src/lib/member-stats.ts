@@ -5,6 +5,7 @@ import {
   MemberStatsPeriodMetrics,
   MemberStatsRankings,
   OutreachEventOption,
+  StaffStatsLeaderboard,
   StatRankingBadge,
 } from './types';
 import {
@@ -14,7 +15,7 @@ import {
   getMemberVolunteerSessions,
   isStoreCampaignDonation,
 } from './neon';
-import { getSandboxMemberStats, isSandboxAccount } from './sandbox';
+import { getSandboxMemberStats, getSandboxStaffLeaderboard, isSandboxAccount, isSandboxSession } from './sandbox';
 
 const DEFAULT_TIMEZONE = 'America/Los_Angeles';
 const DAYS_PER_MONTH = 30.4375;
@@ -1244,6 +1245,71 @@ export async function fetchMemberStatsRankings(
 
   rankingsInFlight.set(cleanId, promise);
   return promise;
+}
+
+let leaderboardCache: { fetchedAtMs: number; data: StaffStatsLeaderboard } | null = null;
+let leaderboardInFlight: Promise<{ success: boolean; data?: StaffStatsLeaderboard; error?: string }> | null = null;
+
+/**
+ * Staff-Only: Fetches the Top 10 Leaderboard across all SM Stats categories
+ * (Total Donated, Events Attended, Space Visits, Club Check-Ins, Per-Club, and Volunteer Hours).
+ */
+export async function fetchStaffStatsLeaderboard(
+  forceRefresh = false
+): Promise<{ success: boolean; data?: StaffStatsLeaderboard; error?: string }> {
+  if (isSandboxSession()) {
+    return { success: true, data: getSandboxStaffLeaderboard() };
+  }
+
+  const now = Date.now();
+  if (!forceRefresh && leaderboardCache && now - leaderboardCache.fetchedAtMs < STATS_CACHE_TTL_MS) {
+    return { success: true, data: leaderboardCache.data };
+  }
+
+  if (!forceRefresh && leaderboardInFlight) {
+    return leaderboardInFlight;
+  }
+
+  leaderboardInFlight = (async () => {
+    try {
+      const url = `${NEON_PROXY_URL}/api/staff/member-stats/leaderboard${
+        forceRefresh ? '?refresh=true' : ''
+      }`;
+      const res = await fetch(url, { cache: 'no-store' });
+      const json = await res.json().catch(() => null);
+      if (!res.ok || !json?.success) {
+        return {
+          success: false,
+          error:
+            json?.error ||
+            (res.status === 404
+              ? 'Leaderboard API is still deploying on neon_kiosk. Try refreshing in a minute.'
+              : `Failed to load staff leaderboard (HTTP ${res.status}).`),
+        };
+      }
+
+      const data: StaffStatsLeaderboard = {
+        generatedAt: json.generatedAt || new Date().toISOString(),
+        year: Number(json.year) || new Date().getFullYear(),
+        referenceDate: json.referenceDate || getLocalTodayISO(),
+        thisYear: json.thisYear,
+        allTime: json.allTime,
+        volunteerHours: json.volunteerHours || { totalParticipants: 0, entries: [] },
+      };
+
+      leaderboardCache = { fetchedAtMs: Date.now(), data };
+      return { success: true, data };
+    } catch (err: unknown) {
+      return {
+        success: false,
+        error: err instanceof Error ? err.message : 'Network error fetching staff leaderboard.',
+      };
+    }
+  })().finally(() => {
+    leaderboardInFlight = null;
+  });
+
+  return leaderboardInFlight;
 }
 
 /**

@@ -13,22 +13,25 @@ import {
   Flame,
   Contact,
   Megaphone,
+  Trophy,
 } from 'lucide-react';
 import Link from 'next/link';
 import { StaffDashboardTab } from '@/components/staff/StaffDashboardTab';
 import { StaffActivityTab } from '@/components/staff/StaffActivityTab';
 import { StaffCertificationRequestsTab } from '@/components/staff/StaffCertificationRequestsTab';
 import { StaffAttendanceReportsTab } from '@/components/staff/StaffAttendanceReportsTab';
+import { StaffLeaderboardTab } from '@/components/staff/StaffLeaderboardTab';
 import {
   getPendingCertificationRequestsCount,
   refreshCertificationRequests,
 } from '@/lib/certifications';
 
-type StaffTabKey = 'dashboard' | 'retention' | 'outreach' | 'contacts' | 'activity' | 'cert-requests';
+type StaffTabKey = 'dashboard' | 'retention' | 'outreach' | 'leaderboard' | 'contacts' | 'activity' | 'cert-requests';
 
 function resolveTabParam(param: string | null): StaffTabKey {
   if (param === 'retention' || param === 'attendance') return 'retention';
   if (param === 'outreach') return 'outreach';
+  if (param === 'leaderboard') return 'leaderboard';
   if (param === 'contacts') return 'contacts';
   if (param === 'activity') return 'activity';
   if (param === 'cert-requests') return 'cert-requests';
@@ -138,6 +141,8 @@ function StaffPageContent() {
               ? 'Work through rolling check-in retention queues, track Hot/Cold leads, and reach out via Google Voice.'
               : activeTab === 'outreach'
               ? 'Find community members by Neon Event sign-ups, Interests & Special Interests, or run the grouped Club Report.'
+              : activeTab === 'leaderboard'
+              ? 'Staff-only Top 10 rankings across donations, events, space visits, clubs, and volunteer hours.'
               : activeTab === 'contacts'
               ? 'Browse every Neon One contact, create new participant accounts on tours, reward Buddy Bucks, and reach out via Google Voice.'
               : activeTab === 'activity'
@@ -185,6 +190,19 @@ function StaffPageContent() {
           >
             <Megaphone className={`w-4 h-4 ${activeTab === 'outreach' ? 'text-violet-200' : 'text-violet-600'}`} />
             <span>Outreach Reports</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => handleTabChange('leaderboard')}
+            className={`px-3.5 py-2 rounded-xl text-xs sm:text-sm font-bold flex items-center gap-2 transition-all cursor-pointer ${
+              activeTab === 'leaderboard'
+                ? 'bg-amber-500 text-stone-950 shadow-sm'
+                : 'text-stone-600 hover:text-stone-900'
+            }`}
+          >
+            <Trophy className={`w-4 h-4 ${activeTab === 'leaderboard' ? 'text-stone-950' : 'text-amber-600'}`} />
+            <span>Leaderboard</span>
           </button>
 
           <button
@@ -240,6 +258,8 @@ function StaffPageContent() {
         <StaffAttendanceReportsTab key="retention" staffMember={member} viewMode="retention" />
       ) : activeTab === 'outreach' ? (
         <StaffAttendanceReportsTab key="outreach" staffMember={member} viewMode="outreach" />
+      ) : activeTab === 'leaderboard' ? (
+        <StaffLeaderboardTab />
       ) : activeTab === 'contacts' ? (
         <StaffAttendanceReportsTab key="contacts" staffMember={member} viewMode="contacts" />
       ) : activeTab === 'activity' ? (

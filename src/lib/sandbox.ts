@@ -1,4 +1,4 @@
-import { MemberProfile, VolunteerSession, GiveGetSummary, BuddyBubbleMember, CustomBubbleGroup, CertificationRequest, MemberStatsBreakdown } from './types';
+import { MemberProfile, VolunteerSession, GiveGetSummary, BuddyBubbleMember, CustomBubbleGroup, CertificationRequest, MemberStatsBreakdown, StaffStatsLeaderboard } from './types';
 
 export const SANDBOX_ACCOUNT_ID = 'sandbox-demo';
 export const SANDBOX_TAP_CARD = 'DEMO-2026';
@@ -201,6 +201,92 @@ export function getSandboxMemberStats(): MemberStatsBreakdown {
       },
       volunteerHours: { rank: 4, totalParticipants: 19, percentile: 22, tier: 'top10', label: 'Top 4' },
     },
+  };
+}
+
+/**
+ * Sample Top-10 Leaderboard data for Sandbox Demo mode.
+ */
+export function getSandboxStaffLeaderboard(): StaffStatsLeaderboard {
+  const now = new Date();
+  const year = now.getFullYear();
+  const demoEntries = (vals: number[]) =>
+    vals.map((value, idx) => ({
+      rank: idx + 1,
+      accountId: idx === 0 ? SANDBOX_ACCOUNT_ID : `demo-member-${idx + 1}`,
+      name: [
+        'Jordan Taylor',
+        'Alex River',
+        'Sam Spark',
+        'Maya Chen',
+        'Casey Nova',
+        'Devon Brooks',
+        'Riley Park',
+        'Morgan Vance',
+        'Avery Quinn',
+        'Skyler Hayes',
+      ][idx],
+      membershipStatus: idx < 8 ? 'Active' : 'Inactive',
+      value,
+    }));
+
+  return {
+    generatedAt: now.toISOString(),
+    year,
+    referenceDate: `${year}-11-18`,
+    thisYear: {
+      amountDonated: { totalParticipants: 42, entries: demoEntries([2500, 1800, 1250, 950, 750, 600, 500, 400, 325, 250]) },
+      eventsAttended: { totalParticipants: 64, entries: demoEntries([14, 12, 11, 10, 9, 8, 7, 7, 6, 5]) },
+      spaceVisits: { totalParticipants: 92, entries: demoEntries([62, 54, 49, 44, 41, 38, 36, 34, 31, 29]) },
+      clubCheckInsTotal: { totalParticipants: 48, entries: demoEntries([36, 31, 27, 24, 22, 19, 17, 15, 14, 12]) },
+      clubs: [
+        {
+          clubId: 'electronics club',
+          clubName: 'Electronics Club',
+          totalParticipants: 18,
+          entries: demoEntries([16, 14, 12, 11, 9, 8, 7, 6, 5, 4]),
+        },
+        {
+          clubId: 'cosplay club',
+          clubName: 'Cosplay Club',
+          totalParticipants: 22,
+          entries: demoEntries([18, 15, 13, 11, 10, 9, 8, 7, 6, 5]),
+        },
+        {
+          clubId: 'ttrpg club',
+          clubName: 'TTRPG Club',
+          totalParticipants: 20,
+          entries: demoEntries([15, 13, 12, 10, 9, 8, 7, 6, 5, 4]),
+        },
+      ],
+    },
+    allTime: {
+      amountDonated: { totalParticipants: 56, entries: demoEntries([4200, 2950, 1650, 1400, 1100, 950, 825, 700, 600, 500]) },
+      eventsAttended: { totalParticipants: 85, entries: demoEntries([22, 19, 17, 15, 14, 12, 11, 10, 9, 8]) },
+      spaceVisits: { totalParticipants: 120, entries: demoEntries([98, 86, 77, 71, 64, 58, 52, 46, 43, 39]) },
+      clubCheckInsTotal: { totalParticipants: 62, entries: demoEntries([54, 48, 42, 37, 31, 28, 25, 22, 19, 17]) },
+      clubs: [
+        {
+          clubId: 'electronics club',
+          clubName: 'Electronics Club',
+          totalParticipants: 24,
+          entries: demoEntries([25, 21, 18, 15, 13, 12, 10, 9, 8, 7]),
+        },
+        {
+          clubId: 'cosplay club',
+          clubName: 'Cosplay Club',
+          totalParticipants: 28,
+          entries: demoEntries([27, 23, 20, 17, 15, 13, 11, 10, 9, 8]),
+        },
+        {
+          clubId: 'ttrpg club',
+          clubName: 'TTRPG Club',
+          totalParticipants: 26,
+          entries: demoEntries([22, 19, 16, 14, 12, 11, 9, 8, 7, 6]),
+        },
+      ],
+    },
+    volunteerHours: { totalParticipants: 19, entries: demoEntries([64, 48, 36, 25, 21, 18, 15, 12, 10, 8]) },
   };
 }
 

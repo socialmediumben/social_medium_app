@@ -1,4 +1,4 @@
-export const APP_VERSION = '5.12.1';
+export const APP_VERSION = '5.12.2';
 
 export interface ChangelogRelease {
   version: string;
@@ -8,6 +8,16 @@ export interface ChangelogRelease {
 }
 
 export const CHANGELOG: ChangelogRelease[] = [
+  {
+    version: '5.12.2',
+    date: '2026-12-12',
+    title: 'Staff-Only SM Stats Top-10 Leaderboard',
+    changes: [
+      'New Staff Leaderboard Tab (/staff?tab=leaderboard): Staff and Developers can now view the Top 10 ranking accounts across Total Donated (excl. Store), Events Attended, Space Visits, Overall Club Check-Ins, every individual Club, and Volunteer Hours — with a This Year / All Time toggle and club filter pills.',
+      '1-Click Member Inspection: Clicking any ranked account on the leaderboard opens their full private SM Stats Breakdown right in a modal.',
+      'Cached Backend Endpoint: Added GET /api/staff/member-stats/leaderboard in neon_kiosk reusing the 15-minute rankings cache with zero extra Neon API calls.',
+    ],
+  },
   {
     version: '5.12.1',
     date: '2026-12-12',

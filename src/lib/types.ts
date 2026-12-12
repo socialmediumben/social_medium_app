@@ -985,5 +985,45 @@ export interface MemberStatsBreakdown {
   partialWarnings?: string[];
 }
 
+// ==========================================
+// STAFF-ONLY SM STATS LEADERBOARD
+// ==========================================
+
+export interface StaffLeaderboardEntry {
+  rank: number;
+  accountId: string;
+  name: string;
+  membershipStatus?: string;
+  tapCard?: string;
+  value: number;
+}
+
+export interface StaffLeaderboardCategory {
+  totalParticipants: number;
+  entries: StaffLeaderboardEntry[];
+}
+
+export interface StaffClubLeaderboardCategory extends StaffLeaderboardCategory {
+  clubId: string;
+  clubName: string;
+}
+
+export interface StaffPeriodLeaderboard {
+  amountDonated: StaffLeaderboardCategory;
+  eventsAttended: StaffLeaderboardCategory;
+  spaceVisits: StaffLeaderboardCategory;
+  clubCheckInsTotal: StaffLeaderboardCategory;
+  clubs: StaffClubLeaderboardCategory[];
+}
+
+export interface StaffStatsLeaderboard {
+  generatedAt: string;
+  year: number;
+  referenceDate: string;
+  thisYear: StaffPeriodLeaderboard;
+  allTime: StaffPeriodLeaderboard;
+  volunteerHours: StaffLeaderboardCategory;
+}
+
 
 
