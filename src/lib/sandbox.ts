@@ -1,4 +1,4 @@
-import { MemberProfile, VolunteerSession, GiveGetSummary, BuddyBubbleMember, CustomBubbleGroup, CertificationRequest } from './types';
+import { MemberProfile, VolunteerSession, GiveGetSummary, BuddyBubbleMember, CustomBubbleGroup, CertificationRequest, MemberStatsBreakdown } from './types';
 
 export const SANDBOX_ACCOUNT_ID = 'sandbox-demo';
 export const SANDBOX_TAP_CARD = 'DEMO-2026';
@@ -77,6 +77,109 @@ export const INITIAL_SANDBOX_GIVE_GET_SUMMARY: GiveGetSummary = {
 };
 
 export const INITIAL_SANDBOX_REGISTERED_EVENT_IDS = ['demo-intro-workshop'];
+
+/**
+ * Rich realistic stats breakdown for the Sandbox Demo profile ("Jordan Taylor").
+ */
+export function getSandboxMemberStats(): MemberStatsBreakdown {
+  const now = new Date();
+  const year = now.getFullYear();
+  const yy = String(year).slice(-2);
+  const lastVisitIso = `${year}-11-18`;
+  return {
+    accountId: SANDBOX_ACCOUNT_ID,
+    year,
+    fetchedAt: now.toISOString(),
+    thisYear: {
+      amountDonated: 1250,
+      donationCount: 4,
+      eventsAttended: 7,
+      spaceVisits: 34,
+      clubCheckInsTotal: 22,
+      clubBreakdown: [
+        {
+          clubId: 'electronics club',
+          clubName: 'Electronics Club',
+          count: 11,
+          lastDate: `${year}-11-14`,
+          lastDateFormatted: `11-14-${yy}`,
+        },
+        {
+          clubId: 'ttrpg club',
+          clubName: 'TTRPG Club',
+          count: 7,
+          lastDate: `${year}-11-17`,
+          lastDateFormatted: `11-17-${yy}`,
+        },
+        {
+          clubId: 'cosplay club',
+          clubName: 'Cosplay Club',
+          count: 4,
+          lastDate: `${year}-11-11`,
+          lastDateFormatted: `11-11-${yy}`,
+        },
+      ],
+      favoriteClub: { clubName: 'Electronics Club', count: 11 },
+      mostActiveDayOfWeek: { dayName: 'Thursdays', shortLabel: 'Thu', count: 12 },
+      avgVisitsPerMonth: 3.4,
+      monthsInAverageDenominator: 10,
+    },
+    allTime: {
+      amountDonated: 1650,
+      donationCount: 6,
+      eventsAttended: 11,
+      spaceVisits: 46,
+      clubCheckInsTotal: 31,
+      clubBreakdown: [
+        {
+          clubId: 'electronics club',
+          clubName: 'Electronics Club',
+          count: 15,
+          lastDate: `${year}-11-14`,
+          lastDateFormatted: `11-14-${yy}`,
+        },
+        {
+          clubId: 'ttrpg club',
+          clubName: 'TTRPG Club',
+          count: 10,
+          lastDate: `${year}-11-17`,
+          lastDateFormatted: `11-17-${yy}`,
+        },
+        {
+          clubId: 'cosplay club',
+          clubName: 'Cosplay Club',
+          count: 6,
+          lastDate: `${year}-11-11`,
+          lastDateFormatted: `11-11-${yy}`,
+        },
+      ],
+      favoriteClub: { clubName: 'Electronics Club', count: 15 },
+      mostActiveDayOfWeek: { dayName: 'Thursdays', shortLabel: 'Thu', count: 16 },
+      avgVisitsPerMonth: 4.2,
+      monthsInAverageDenominator: 11,
+    },
+    membership: {
+      activeMonthsAllTime: 11,
+      activeMonthsThisYear: 10,
+      displayLabel: '11 months',
+      totalActiveDaysAllTime: 335,
+      isCurrentlyActive: true,
+      currentTierName: 'Community Pro Maker',
+      memberSinceDate: `${year}-01-16`,
+      memberSinceFormatted: `Jan ${year}`,
+      termCount: 11,
+    },
+    lastVisitDate: lastVisitIso,
+    lastVisitFormatted: `11-18-${yy}`,
+    daysSinceLastVisit: 2,
+    firstVisitDate: `${year}-01-18`,
+    upcomingEventsCount: 1,
+    volunteerHours: 25,
+    volunteerHoursThisYear: 7.5,
+    certifications: [...INITIAL_SANDBOX_MEMBER.certifications],
+    certifiedToolCount: INITIAL_SANDBOX_MEMBER.certifications.length,
+  };
+}
 
 /**
  * Pre-populated friendly makers in the Sandbox Buddy Bubble for demonstrations.

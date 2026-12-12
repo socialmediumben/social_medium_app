@@ -96,7 +96,7 @@ export function StaffDashboardTab() {
 
           {/* Standalone link */}
           <a
-            href="/neon-dashboard-app/index.html"
+            href={`${process.env.NEXT_PUBLIC_BASE_PATH || ''}/neon-dashboard-app/index.html`}
             target="_blank"
             rel="noreferrer"
             title="Open in Standalone Tab"
@@ -142,7 +142,7 @@ export function StaffDashboardTab() {
       <div className="rounded-2xl overflow-hidden border border-stone-800 bg-[#070b14] shadow-xl">
         <iframe
           key={iframeKey}
-          src="/neon-dashboard-app/index.html"
+          src={`${process.env.NEXT_PUBLIC_BASE_PATH || ''}/neon-dashboard-app/index.html`}
           className="w-full border-0 block"
           style={{
             height: isFullscreen ? 'calc(100vh - 48px)' : 'calc(100vh - 130px)',

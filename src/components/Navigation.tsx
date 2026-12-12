@@ -28,6 +28,7 @@ import {
 import { useAuth } from '@/context/AuthContext';
 import { useDevMode, AppMode } from '@/context/DevModeContext';
 import { APP_VERSION } from '@/lib/version';
+import { IS_BETA_ENV, BETA_APP_URL } from '@/components/BetaGate';
 import LevelUpModal from '@/components/LevelUpModal';
 import { openFeedbackModal } from '@/components/FeedbackModal';
 import { awardMemberXp } from '@/lib/gamification';
@@ -235,9 +236,19 @@ export function Navbar() {
             <span className="hidden lg:inline">Feedback</span>
           </button>
 
-          {/* Release Changelog Button */}
+          {/* Release Changelog & Developer Beta Shortcut */}
           {isDevMode && (
             <div className="flex items-center gap-1.5">
+              {!IS_BETA_ENV && (
+                <a
+                  href={BETA_APP_URL}
+                  title="Open Developer-Only Beta Preview (/beta/)"
+                  className="hidden sm:inline-flex px-2.5 py-1 rounded-full bg-orange-500/15 border border-orange-500/40 text-orange-900 hover:bg-orange-500/25 font-mono text-xs font-bold items-center gap-1 transition-colors shadow-xs"
+                >
+                  <span>🧪</span>
+                  <span>Beta</span>
+                </a>
+              )}
               <button
                 type="button"
                 onClick={openChangelog}

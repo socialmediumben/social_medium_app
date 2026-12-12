@@ -2,7 +2,7 @@ name: Deploy Next.js site to Pages
 
 on:
   push:
-    branches: ["main", "master"]
+    branches: ["main", "master", "beta"]
   workflow_dispatch:
 
 permissions:
@@ -28,12 +28,38 @@ jobs:
       - name: Install dependencies
         run: npm install
 
-      - name: Build with Next.js
+      - name: Build with Next.js (Production)
+        if: github.ref_name != 'beta'
         run: npm run build
+        env:
+          NEXT_PUBLIC_BASE_PATH: ""
+          NEXT_PUBLIC_IS_BETA: "false"
 
-      - name: Deploy to gh-pages branch
+      - name: Build with Next.js (Developer Beta)
+        if: github.ref_name == 'beta'
+        run: npm run build
+        env:
+          NEXT_PUBLIC_BASE_PATH: "/beta"
+          NEXT_PUBLIC_IS_BETA: "true"
+
+      - name: Remove duplicate CNAME from beta build output
+        if: github.ref_name == 'beta'
+        run: rm -f out/CNAME
+
+      - name: Deploy Production to gh-pages root (preserving /beta)
+        if: github.ref_name != 'beta'
         uses: peaceiris/actions-gh-pages@v4
         with:
           github_token: ${{ secrets.GITHUB_TOKEN }}
           publish_dir: ./out
           publish_branch: gh-pages
+          exclude_assets: ".github,beta"
+
+      - name: Deploy Developer Beta to gh-pages/beta
+        if: github.ref_name == 'beta'
+        uses: peaceiris/actions-gh-pages@v4
+        with:
+          github_token: ${{ secrets.GITHUB_TOKEN }}
+          publish_dir: ./out
+          publish_branch: gh-pages
+          destination_dir: beta

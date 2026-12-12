@@ -7,6 +7,7 @@ import { ImpersonationBanner } from '@/components/ImpersonationBanner';
 import { ChangelogModal } from '@/components/ChangelogModal';
 import { CertificationManagerModal } from '@/components/CertificationManagerModal';
 import { FeedbackModal } from '@/components/FeedbackModal';
+import { BetaGate } from '@/components/BetaGate';
 
 export function AppShell({ children }: { children: React.ReactNode }) {
   const pathname = usePathname();
@@ -21,7 +22,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   }
 
   return (
-    <>
+    <BetaGate>
       <ImpersonationBanner />
       <Navbar />
       <main className="flex-1 w-full max-w-6xl mx-auto px-4 sm:px-6 pt-4 sm:pt-6 pb-36 md:pb-12">
@@ -31,6 +32,6 @@ export function AppShell({ children }: { children: React.ReactNode }) {
       <ChangelogModal />
       <CertificationManagerModal />
       <FeedbackModal />
-    </>
+    </BetaGate>
   );
 }

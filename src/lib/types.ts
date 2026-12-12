@@ -902,5 +902,63 @@ export interface RewardBuddyBucksResponse {
   error?: string;
 }
 
+// ==========================================
+// PRIVATE MEMBER STATS BREAKDOWN
+// ==========================================
+
+export type StatsTimeframe = 'thisYear' | 'allTime';
+
+export interface ClubCheckInStat {
+  clubId: string;
+  clubName: string;
+  count: number;
+  lastDate: string | null;
+  lastDateFormatted: string;
+}
+
+export interface MemberStatsPeriodMetrics {
+  amountDonated: number;
+  donationCount: number;
+  eventsAttended: number;
+  spaceVisits: number;
+  clubCheckInsTotal: number;
+  clubBreakdown: ClubCheckInStat[];
+  favoriteClub: { clubName: string; count: number } | null;
+  mostActiveDayOfWeek: { dayName: string; shortLabel: string; count: number } | null;
+  avgVisitsPerMonth: number;
+  monthsInAverageDenominator: number;
+}
+
+export interface MemberMembershipTenure {
+  activeMonthsAllTime: number;
+  activeMonthsThisYear: number;
+  displayLabel: string;
+  totalActiveDaysAllTime: number;
+  isCurrentlyActive: boolean;
+  currentTierName: string | null;
+  memberSinceDate: string | null;
+  memberSinceFormatted: string;
+  termCount: number;
+}
+
+export interface MemberStatsBreakdown {
+  accountId: string;
+  year: number;
+  fetchedAt: string;
+  thisYear: MemberStatsPeriodMetrics;
+  allTime: MemberStatsPeriodMetrics;
+  membership: MemberMembershipTenure;
+  lastVisitDate: string | null;
+  lastVisitFormatted: string;
+  daysSinceLastVisit: number | null;
+  firstVisitDate: string | null;
+  upcomingEventsCount: number;
+  volunteerHours: number;
+  volunteerHoursThisYear: number | null;
+  certifications: string[];
+  certifiedToolCount: number;
+  partialWarnings?: string[];
+}
+
 
 

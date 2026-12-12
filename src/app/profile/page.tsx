@@ -54,6 +54,7 @@ import { loadBuddyBubble } from '@/lib/bubble';
 import { BuddyBubbleMember, BubbleJoinInvite, CertificationRequest } from '@/lib/types';
 import { Palette, Sparkles as SparklesIcon, Coins, Users } from 'lucide-react';
 import { RequestCertificationModal } from '@/components/RequestCertificationModal';
+import { MemberStatsCard } from '@/components/MemberStatsCard';
 import {
   getMemberCertificationRequests,
   refreshCertificationRequests,
@@ -838,6 +839,19 @@ export default function ProfilePage() {
           </div>
         )}
       </div>
+
+      {/* Private Member Stats Breakdown (Visible only to self & staff) */}
+      {member.accountId && (
+        <div id="stats">
+          <MemberStatsCard
+            variant="profile"
+            accountId={member.accountId}
+            knownCertifications={member.certifications}
+            knownVolunteerHours={member.volunteerHours}
+            knownMembershipStatus={member.membershipStatus}
+          />
+        </div>
+      )}
 
       {/* Modal: All 10 Levels & Rewards Hierarchy */}
       {showAllTiersModal && (

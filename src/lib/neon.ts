@@ -3846,6 +3846,44 @@ export const deleteVolunteerSession = deleteBoardVolunteerSession;
  * - Total Give/Get = Hard Credit + Soft Credit + (Volunteer Hours * $10)
  */
 /**
+ * Determines whether a Neon One donation record is a Snack Shack / Store wallet top-up
+ * rather than a direct philanthropic donation.
+ */
+export function isStoreCampaignDonation(d: any): boolean {
+  if (!d) return true;
+  const campId = String(d.campaign?.id || '');
+  const campName = (d.campaign?.name || '').trim().toLowerCase();
+  const originCategory = (d.origin?.originCategory || '').trim().toLowerCase();
+  const originDetail = (d.origin?.originDetail || '').trim().toLowerCase();
+  const acknowledgeeName = (d.acknowledgee?.name || '').trim().toLowerCase();
+
+  // All previous legacy donations prior to campaign setup were snack store transactions.
+  // A donation counts toward Hard Credit only if it has an explicit philanthropic campaign (not Store).
+  const hasSpecificPhilanthropicCampaign = Boolean(
+    d.campaign &&
+      d.campaign.id &&
+      String(d.campaign.id) !== '1' &&
+      String(d.campaign.id) !== STORE_CAMPAIGN_ID &&
+      campName !== 'store' &&
+      !campName.includes('store')
+  );
+
+  return (
+    !hasSpecificPhilanthropicCampaign ||
+    campId === '1' ||
+    campId === STORE_CAMPAIGN_ID ||
+    campName === 'store' ||
+    campName.includes('store') ||
+    campName.includes('wallet') ||
+    campName.includes('tab') ||
+    originCategory === 'store order form' ||
+    originCategory.includes('store') ||
+    originDetail.includes('store') ||
+    acknowledgeeName.includes('store')
+  );
+}
+
+/**
  * Fetches direct (hard-credit) donations for an account from Neon One CRM,
  * automatically excluding donations designated for the "Store" campaign (wallet top-ups / store tabs).
  */
@@ -3860,8 +3898,16 @@ export async function fetchMemberHardCreditExcludingStore(accountId: string): Pr
   const currentYear = new Date().getFullYear();
 
   try {
-    const res = await fetch(`${NEON_PROXY_URL}/api/v2/accounts/${accountId}/donations?pageSize=100`);
-    if (res.ok) {
+    let currentPage = 0;
+    let totalPages = 1;
+    let fetchedAny = false;
+
+    while (currentPage < totalPages && currentPage < 10) {
+      const res = await fetch(
+        `${NEON_PROXY_URL}/api/v2/accounts/${accountId}/donations?pageSize=100&currentPage=${currentPage}`
+      );
+      if (!res.ok) break;
+      fetchedAny = true;
       const data = await res.json();
       const donations = data?.donations || [];
       for (const d of donations) {
@@ -3870,31 +3916,7 @@ export async function fetchMemberHardCreditExcludingStore(accountId: string): Pr
         }
 
         const amt = Number(d.amount) || 0;
-        const campId = String(d.campaign?.id || '');
-        const campName = (d.campaign?.name || '').trim().toLowerCase();
-        const originCategory = (d.origin?.originCategory || '').trim().toLowerCase();
-        const originDetail = (d.origin?.originDetail || '').trim().toLowerCase();
-        const acknowledgeeName = (d.acknowledgee?.name || '').trim().toLowerCase();
-
-        // All previous legacy donations prior to campaign setup were snack store transactions.
-        // A donation counts toward Hard Credit only if it has an explicit philanthropic campaign (not Store).
-        const hasSpecificPhilanthropicCampaign =
-          Boolean(d.campaign && d.campaign.id && String(d.campaign.id) !== '1' && String(d.campaign.id) !== STORE_CAMPAIGN_ID && campName !== 'store' && !campName.includes('store'));
-
-        const isStoreCampaign =
-          !hasSpecificPhilanthropicCampaign ||
-          campId === '1' ||
-          campId === STORE_CAMPAIGN_ID ||
-          campName === 'store' ||
-          campName.includes('store') ||
-          campName.includes('wallet') ||
-          campName.includes('tab') ||
-          originCategory === 'store order form' ||
-          originCategory.includes('store') ||
-          originDetail.includes('store') ||
-          acknowledgeeName.includes('store');
-
-        if (isStoreCampaign) {
+        if (isStoreCampaignDonation(d)) {
           excludedStoreDonationsTotal += amt;
           continue;
         }
@@ -3905,6 +3927,14 @@ export async function fetchMemberHardCreditExcludingStore(accountId: string): Pr
           currentYearHardCredit += amt;
         }
       }
+
+      if (data?.pagination?.totalPages && data.pagination.totalPages > totalPages) {
+        totalPages = data.pagination.totalPages;
+      }
+      currentPage++;
+    }
+
+    if (fetchedAny) {
       return {
         allTimeHardCredit: Math.round(allTimeHardCredit * 100) / 100,
         currentYearHardCredit: Math.round(currentYearHardCredit * 100) / 100,

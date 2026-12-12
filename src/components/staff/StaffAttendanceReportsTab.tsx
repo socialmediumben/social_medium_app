@@ -77,6 +77,7 @@ import { SecretBubbleModal } from './SecretBubbleModal';
 import { BulkEditParticipantsModal, BulkEditTab } from './BulkEditParticipantsModal';
 import { CreateParticipantModal } from './CreateParticipantModal';
 import { RewardBuddyBucksModal } from './RewardBuddyBucksModal';
+import { MemberStatsCard } from '@/components/MemberStatsCard';
 import {
   fetchRetentionReports,
   updateRetentionParticipant,
@@ -5119,6 +5120,13 @@ export function StaffAttendanceReportsTab({
                         </div>
                       </div>
                     )}
+
+                    {/* Private Member Stats Breakdown (Expanded View Only · Lazy-Loaded on Expand) */}
+                    <MemberStatsCard
+                      variant="staff"
+                      accountId={p.accountId}
+                      knownMembershipStatus={p.membershipStatus}
+                    />
 
                     {/* Full Interests, Custom Interests & Always-Editable Special Interests Card */}
                     <div className="p-3 rounded-xl bg-white border border-stone-200/80 space-y-2.5">

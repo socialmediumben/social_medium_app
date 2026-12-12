@@ -1,4 +1,4 @@
-export const APP_VERSION = '5.11.0';
+export const APP_VERSION = '5.12.0';
 
 export interface ChangelogRelease {
   version: string;
@@ -8,6 +8,18 @@ export interface ChangelogRelease {
 }
 
 export const CHANGELOG: ChangelogRelease[] = [
+  {
+    version: '5.12.0',
+    date: '2026-12-12',
+    title: 'Private Member Stats Breakdown ("This Year" & "All Time")',
+    changes: [
+      'My Maker Stats in Profile (Passport & Stats tab): Members can now view their private personal breakdown — visible only to themselves and staff — featuring Total Donated (excluding Snack Shack / Store wallet top-ups), Events Attended (non-canceled past workshops & gatherings), Space Visits (unique visit days with monthly average), Club Check-Ins with a ranked per-club progress bar breakdown, Favorite Club, Most Active Day, Last Visit date, Tool Certifications count, and conditional Volunteer Hours (shown when > 0).',
+      'Active Membership Tenure in Months: Calculates cumulative active membership months from Neon One membership term history (merging overlapping/adjacent terms and capping active end dates at today) alongside Member Since date and current tier badge.',
+      'This Year & All Time Toggle: Instant switching between the current calendar year and all-time totals with 5-minute client-side caching and a live Refresh button.',
+      'Staff Expanded Account Details View: Added the Member Stats Breakdown (plus compact Certified Tool pills) strictly inside the expanded row view across Retention Reports, Outreach Reports (Interests, Events & Club Reports), and Contacts — lazy-loaded on demand so collapsed rows remain fast and clean.',
+      'Developer-Only Beta Branch (/beta/): Added a dedicated beta deployment target at app.socialmedium.space/beta/ triggered by pushing to the beta Git branch, gated strictly to App Developers with a Beta banner and 1-click Live/Beta switcher.',
+    ],
+  },
   {
     version: '5.11.0',
     date: '2026-12-06',
