@@ -3,7 +3,9 @@ import {
   MemberMembershipTenure,
   MemberStatsBreakdown,
   MemberStatsPeriodMetrics,
+  MemberStatsRankings,
   OutreachEventOption,
+  StatRankingBadge,
 } from './types';
 import {
   NEON_PROXY_URL,
@@ -1096,13 +1098,164 @@ export interface FetchMemberStatsOptions {
 }
 
 /**
+ * Pure ranking badge calculation (mirrors neon_kiosk computeStatRankingBadge):
+ * - Top 1-10 (when pool >= 4 and rank is in top 50%): "#1", "Top 2" .. "Top 10"
+ * - Otherwise Top 25% or better (when pool >= 4): "Top X%"
+ * - Below Top 25% or zero value: null
+ */
+export function computeStatRankingBadge(
+  allPositiveValues: number[],
+  myValue: number
+): StatRankingBadge | null {
+  if (!Number.isFinite(myValue) || myValue <= 0) return null;
+  const pool = allPositiveValues.filter((v) => Number.isFinite(v) && v > 0);
+  const totalParticipants = pool.length;
+  if (totalParticipants < 4) return null;
+
+  let strictlyGreater = 0;
+  for (const v of pool) {
+    if (v > myValue) strictlyGreater++;
+  }
+
+  const rank = 1 + strictlyGreater;
+  const percentile = Math.max(1, Math.min(100, Math.ceil((rank / totalParticipants) * 100)));
+
+  if (rank <= 10 && rank <= Math.ceil(totalParticipants * 0.5)) {
+    const tier = rank === 1 ? 'top1' : rank <= 3 ? 'top3' : 'top10';
+    return {
+      rank,
+      totalParticipants,
+      percentile,
+      tier,
+      label: rank === 1 ? '#1' : `Top ${rank}`,
+    };
+  }
+
+  if (percentile <= 25) {
+    return {
+      rank,
+      totalParticipants,
+      percentile,
+      tier: 'top25pct',
+      label: `Top ${percentile}%`,
+    };
+  }
+
+  return null;
+}
+
+const rankingsCache = new Map<string, { fetchedAtMs: number; rankings: MemberStatsRankings }>();
+const rankingsInFlight = new Map<string, Promise<MemberStatsRankings | null>>();
+
+/**
+ * Fetches anonymous community rankings ("#1", "Top 2".."Top 10", "Top X%" up to 25%)
+ * for a single member from the cached neon_kiosk rankings endpoint.
+ * Never downloads other members' data; fails silently (returns null) if unavailable.
+ */
+export async function fetchMemberStatsRankings(
+  accountId: string,
+  stats: MemberStatsBreakdown,
+  forceRefresh = false
+): Promise<MemberStatsRankings | null> {
+  const cleanId = String(accountId || '').trim();
+  if (!cleanId) return null;
+
+  if (isSandboxAccount(cleanId)) {
+    return getSandboxMemberStats().rankings || null;
+  }
+
+  const now = Date.now();
+  const cached = rankingsCache.get(cleanId);
+  if (!forceRefresh && cached && now - cached.fetchedAtMs < STATS_CACHE_TTL_MS) {
+    return cached.rankings;
+  }
+
+  if (!forceRefresh && rankingsInFlight.has(cleanId)) {
+    return rankingsInFlight.get(cleanId)!;
+  }
+
+  const toClubCounts = (clubs: ClubCheckInStat[]): Record<string, number> => {
+    const out: Record<string, number> = {};
+    for (const c of clubs) {
+      if (c.clubId && c.count > 0) out[c.clubId] = c.count;
+    }
+    return out;
+  };
+
+  const payload = {
+    thisYear: {
+      amountDonated: stats.thisYear.amountDonated,
+      eventsAttended: stats.thisYear.eventsAttended,
+      spaceVisits: stats.thisYear.spaceVisits,
+      clubCheckInsTotal: stats.thisYear.clubCheckInsTotal,
+      clubs: toClubCounts(stats.thisYear.clubBreakdown),
+    },
+    allTime: {
+      amountDonated: stats.allTime.amountDonated,
+      eventsAttended: stats.allTime.eventsAttended,
+      spaceVisits: stats.allTime.spaceVisits,
+      clubCheckInsTotal: stats.allTime.clubCheckInsTotal,
+      clubs: toClubCounts(stats.allTime.clubBreakdown),
+    },
+    volunteerHours: stats.volunteerHours,
+  };
+
+  const promise = (async (): Promise<MemberStatsRankings | null> => {
+    try {
+      const url = `${NEON_PROXY_URL}/api/member-stats/rankings/${encodeURIComponent(cleanId)}${
+        forceRefresh ? '?refresh=true' : ''
+      }`;
+      const res = await fetch(url, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        cache: 'no-store',
+        body: JSON.stringify(payload),
+      });
+      if (!res.ok) return null;
+      const data = await res.json();
+      if (!data?.success || !data.thisYear || !data.allTime) return null;
+
+      const rankings: MemberStatsRankings = {
+        thisYear: {
+          amountDonated: data.thisYear.amountDonated || null,
+          eventsAttended: data.thisYear.eventsAttended || null,
+          spaceVisits: data.thisYear.spaceVisits || null,
+          clubCheckInsTotal: data.thisYear.clubCheckInsTotal || null,
+          clubs: data.thisYear.clubs || {},
+        },
+        allTime: {
+          amountDonated: data.allTime.amountDonated || null,
+          eventsAttended: data.allTime.eventsAttended || null,
+          spaceVisits: data.allTime.spaceVisits || null,
+          clubCheckInsTotal: data.allTime.clubCheckInsTotal || null,
+          clubs: data.allTime.clubs || {},
+        },
+        volunteerHours: data.volunteerHours || null,
+      };
+
+      rankingsCache.set(cleanId, { fetchedAtMs: Date.now(), rankings });
+      return rankings;
+    } catch {
+      return null;
+    }
+  })().finally(() => {
+    rankingsInFlight.delete(cleanId);
+  });
+
+  rankingsInFlight.set(cleanId, promise);
+  return promise;
+}
+
+/**
  * Clears cached stats for a single account (or all accounts if omitted).
  */
 export function invalidateMemberStatsCache(accountId?: string): void {
   if (accountId) {
     statsCache.delete(String(accountId));
+    rankingsCache.delete(String(accountId));
   } else {
     statsCache.clear();
+    rankingsCache.clear();
   }
 }
 

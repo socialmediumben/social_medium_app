@@ -941,6 +941,30 @@ export interface MemberMembershipTenure {
   termCount: number;
 }
 
+export type StatRankingTier = 'top1' | 'top3' | 'top10' | 'top25pct';
+
+export interface StatRankingBadge {
+  rank: number;
+  totalParticipants: number;
+  percentile: number;
+  tier: StatRankingTier;
+  label: string;
+}
+
+export interface MemberStatsPeriodRankings {
+  amountDonated: StatRankingBadge | null;
+  eventsAttended: StatRankingBadge | null;
+  spaceVisits: StatRankingBadge | null;
+  clubCheckInsTotal: StatRankingBadge | null;
+  clubs: Record<string, StatRankingBadge>;
+}
+
+export interface MemberStatsRankings {
+  thisYear: MemberStatsPeriodRankings;
+  allTime: MemberStatsPeriodRankings;
+  volunteerHours: StatRankingBadge | null;
+}
+
 export interface MemberStatsBreakdown {
   accountId: string;
   year: number;
@@ -957,6 +981,7 @@ export interface MemberStatsBreakdown {
   volunteerHoursThisYear: number | null;
   certifications: string[];
   certifiedToolCount: number;
+  rankings?: MemberStatsRankings;
   partialWarnings?: string[];
 }
 

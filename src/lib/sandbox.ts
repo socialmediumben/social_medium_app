@@ -178,6 +178,29 @@ export function getSandboxMemberStats(): MemberStatsBreakdown {
     volunteerHoursThisYear: 7.5,
     certifications: [...INITIAL_SANDBOX_MEMBER.certifications],
     certifiedToolCount: INITIAL_SANDBOX_MEMBER.certifications.length,
+    rankings: {
+      thisYear: {
+        amountDonated: { rank: 3, totalParticipants: 42, percentile: 8, tier: 'top3', label: 'Top 3' },
+        eventsAttended: { rank: 8, totalParticipants: 64, percentile: 13, tier: 'top10', label: 'Top 8' },
+        spaceVisits: { rank: 14, totalParticipants: 92, percentile: 16, tier: 'top25pct', label: 'Top 16%' },
+        clubCheckInsTotal: { rank: 5, totalParticipants: 48, percentile: 11, tier: 'top10', label: 'Top 5' },
+        clubs: {
+          'electronics club': { rank: 1, totalParticipants: 18, percentile: 6, tier: 'top1', label: '#1' },
+          'ttrpg club': { rank: 4, totalParticipants: 22, percentile: 19, tier: 'top10', label: 'Top 4' },
+        },
+      },
+      allTime: {
+        amountDonated: { rank: 2, totalParticipants: 56, percentile: 4, tier: 'top3', label: 'Top 2' },
+        eventsAttended: { rank: 6, totalParticipants: 85, percentile: 8, tier: 'top10', label: 'Top 6' },
+        spaceVisits: { rank: 11, totalParticipants: 120, percentile: 10, tier: 'top25pct', label: 'Top 10%' },
+        clubCheckInsTotal: { rank: 4, totalParticipants: 62, percentile: 7, tier: 'top10', label: 'Top 4' },
+        clubs: {
+          'electronics club': { rank: 1, totalParticipants: 24, percentile: 5, tier: 'top1', label: '#1' },
+          'ttrpg club': { rank: 3, totalParticipants: 28, percentile: 11, tier: 'top3', label: 'Top 3' },
+        },
+      },
+      volunteerHours: { rank: 4, totalParticipants: 19, percentile: 22, tier: 'top10', label: 'Top 4' },
+    },
   };
 }
 

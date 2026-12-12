@@ -17,9 +17,16 @@ import {
   AlertCircle,
   Flame,
   TrendingUp,
+  Trophy,
+  Star,
 } from 'lucide-react';
-import { MemberStatsBreakdown, StatsTimeframe } from '@/lib/types';
-import { fetchMemberStatsBreakdown } from '@/lib/member-stats';
+import {
+  MemberStatsBreakdown,
+  MemberStatsRankings,
+  StatRankingBadge,
+  StatsTimeframe,
+} from '@/lib/types';
+import { fetchMemberStatsBreakdown, fetchMemberStatsRankings } from '@/lib/member-stats';
 
 // Single Source of Truth for tool certification deduplication
 import SMCertifications from '../../public/shared/sm-certifications.js';
@@ -61,6 +68,44 @@ const CLUB_BAR_COLORS = [
   'from-rose-600 to-orange-400',
 ];
 
+function RankBadgePill({
+  badge,
+  compact = false,
+}: {
+  badge: StatRankingBadge | null | undefined;
+  compact?: boolean;
+}) {
+  if (!badge) return null;
+
+  const styles =
+    badge.tier === 'top1'
+      ? 'bg-gradient-to-r from-amber-400 to-yellow-300 text-stone-950 border-amber-500 shadow-2xs'
+      : badge.tier === 'top3'
+      ? 'bg-amber-100 text-amber-950 border-amber-300'
+      : badge.tier === 'top10'
+      ? 'bg-indigo-100 text-indigo-900 border-indigo-300'
+      : 'bg-emerald-100 text-emerald-900 border-emerald-300';
+
+  const tooltip = `Ranked #${badge.rank} of ${badge.totalParticipants} (Top ${badge.percentile}%)`;
+
+  return (
+    <span
+      title={tooltip}
+      className={`inline-flex items-center gap-0.5 rounded-full border font-extrabold whitespace-nowrap shrink-0 ${
+        compact ? 'px-1.5 py-0.2 text-[9px]' : 'px-2 py-0.5 text-[10px]'
+      } ${styles}`}
+    >
+      {(badge.tier === 'top1' || badge.tier === 'top3') && (
+        <Trophy className={compact ? 'w-2.5 h-2.5' : 'w-3 h-3'} />
+      )}
+      {badge.tier === 'top10' && (
+        <Star className={compact ? 'w-2.5 h-2.5 fill-indigo-500 text-indigo-600' : 'w-3 h-3 fill-indigo-500 text-indigo-600'} />
+      )}
+      <span>{badge.label}</span>
+    </span>
+  );
+}
+
 export function MemberStatsCard({
   accountId,
   variant,
@@ -70,11 +115,19 @@ export function MemberStatsCard({
 }: MemberStatsCardProps) {
   const [timeframe, setTimeframe] = useState<StatsTimeframe>('thisYear');
   const [stats, setStats] = useState<MemberStatsBreakdown | null>(null);
+  const [rankingsState, setRankingsState] = useState<{
+    accountId: string;
+    data: MemberStatsRankings;
+  } | null>(null);
   const [isRefreshing, setIsRefreshing] = useState<boolean>(false);
   const [errorState, setErrorState] = useState<{ accountId: string; message: string } | null>(null);
 
   const error = errorState && errorState.accountId === accountId ? errorState.message : null;
   const activeStats = stats && stats.accountId === accountId ? stats : null;
+  const activeRankings =
+    (rankingsState && rankingsState.accountId === accountId ? rankingsState.data : null) ||
+    activeStats?.rankings ||
+    null;
   const isLoading = Boolean(accountId) && !activeStats && !error;
 
   const loadStats = useCallback(
@@ -93,6 +146,13 @@ export function MemberStatsCard({
           knownMembershipStatus,
         });
         setStats(result);
+        fetchMemberStatsRankings(accountId, result, forceRefresh)
+          .then((rankData) => {
+            if (rankData) {
+              setRankingsState({ accountId, data: rankData });
+            }
+          })
+          .catch(() => {});
       } catch (err: unknown) {
         setErrorState({
           accountId,
@@ -116,10 +176,16 @@ export function MemberStatsCard({
       knownMembershipStatus,
     })
       .then((res) => {
-        if (active) {
-          setStats(res);
-          setErrorState(null);
-        }
+        if (!active) return;
+        setStats(res);
+        setErrorState(null);
+        fetchMemberStatsRankings(accountId, res, false)
+          .then((rankData) => {
+            if (active && rankData) {
+              setRankingsState({ accountId, data: rankData });
+            }
+          })
+          .catch(() => {});
       })
       .catch((err: unknown) => {
         if (active) {
@@ -158,6 +224,11 @@ export function MemberStatsCard({
 
   const isStaff = variant === 'staff';
   const period = activeStats ? (timeframe === 'thisYear' ? activeStats.thisYear : activeStats.allTime) : null;
+  const periodRankings = activeRankings
+    ? timeframe === 'thisYear'
+      ? activeRankings.thisYear
+      : activeRankings.allTime
+    : null;
   const maxClubCount =
     period && period.clubBreakdown.length > 0 ? period.clubBreakdown[0].count : 1;
   const showVolunteerStat = Boolean(activeStats && activeStats.volunteerHours > 0);
@@ -185,7 +256,7 @@ export function MemberStatsCard({
     : 'p-5 sm:p-7 rounded-2xl bg-white border border-stone-200 shadow-xs space-y-5';
 
   return (
-    <section className={containerClasses} aria-label={isStaff ? 'Member Stats Breakdown' : 'My Maker Stats'}>
+    <section className={containerClasses} aria-label="SM Stats">
       {/* Header Row */}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
         <div className="flex items-start sm:items-center gap-2.5">
@@ -205,7 +276,7 @@ export function MemberStatsCard({
                   isStaff ? 'text-sm' : 'text-lg sm:text-xl'
                 }`}
               >
-                {isStaff ? 'Member Stats Breakdown' : 'My Maker Stats'}
+                {isStaff ? 'SM Stats Breakdown' : 'SM Stats'}
               </h3>
               {!isStaff && (
                 <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-stone-100 border border-stone-200 text-stone-600 text-[10px] font-bold">
@@ -407,12 +478,15 @@ export function MemberStatsCard({
                 </span>
                 <Heart className="w-3.5 h-3.5 text-rose-500 shrink-0" />
               </div>
-              <div
-                className={`font-fredoka font-bold text-stone-900 mt-1.5 ${
-                  isStaff ? 'text-xl' : 'text-2xl sm:text-3xl'
-                }`}
-              >
-                {formatCurrency(period.amountDonated)}
+              <div className="flex flex-wrap items-center gap-1.5 mt-1.5">
+                <div
+                  className={`font-fredoka font-bold text-stone-900 ${
+                    isStaff ? 'text-xl' : 'text-2xl sm:text-3xl'
+                  }`}
+                >
+                  {formatCurrency(period.amountDonated)}
+                </div>
+                <RankBadgePill badge={periodRankings?.amountDonated} compact={isStaff} />
               </div>
               <div className="text-[11px] text-stone-500 mt-1">
                 {period.donationCount > 0
@@ -433,12 +507,15 @@ export function MemberStatsCard({
                 </span>
                 <CalendarCheck className="w-3.5 h-3.5 text-amber-600 shrink-0" />
               </div>
-              <div
-                className={`font-fredoka font-bold text-stone-900 mt-1.5 ${
-                  isStaff ? 'text-xl' : 'text-2xl sm:text-3xl'
-                }`}
-              >
-                {period.eventsAttended}
+              <div className="flex flex-wrap items-center gap-1.5 mt-1.5">
+                <div
+                  className={`font-fredoka font-bold text-stone-900 ${
+                    isStaff ? 'text-xl' : 'text-2xl sm:text-3xl'
+                  }`}
+                >
+                  {period.eventsAttended}
+                </div>
+                <RankBadgePill badge={periodRankings?.eventsAttended} compact={isStaff} />
               </div>
               <div className="text-[11px] text-stone-500 mt-1">
                 Workshops &amp; gatherings
@@ -463,12 +540,15 @@ export function MemberStatsCard({
                 </span>
                 <MapPin className="w-3.5 h-3.5 text-[#3bc0cd] shrink-0" />
               </div>
-              <div
-                className={`font-fredoka font-bold text-stone-900 mt-1.5 ${
-                  isStaff ? 'text-xl' : 'text-2xl sm:text-3xl'
-                }`}
-              >
-                {period.spaceVisits}
+              <div className="flex flex-wrap items-center gap-1.5 mt-1.5">
+                <div
+                  className={`font-fredoka font-bold text-stone-900 ${
+                    isStaff ? 'text-xl' : 'text-2xl sm:text-3xl'
+                  }`}
+                >
+                  {period.spaceVisits}
+                </div>
+                <RankBadgePill badge={periodRankings?.spaceVisits} compact={isStaff} />
               </div>
               <div className="text-[11px] text-stone-500 mt-1 flex items-center gap-1 flex-wrap">
                 <span className="inline-flex items-center gap-0.5 font-semibold text-cyan-800">
@@ -491,12 +571,15 @@ export function MemberStatsCard({
                 </span>
                 <Users className="w-3.5 h-3.5 text-[#344ea2] shrink-0" />
               </div>
-              <div
-                className={`font-fredoka font-bold text-stone-900 mt-1.5 ${
-                  isStaff ? 'text-xl' : 'text-2xl sm:text-3xl'
-                }`}
-              >
-                {period.clubCheckInsTotal}
+              <div className="flex flex-wrap items-center gap-1.5 mt-1.5">
+                <div
+                  className={`font-fredoka font-bold text-stone-900 ${
+                    isStaff ? 'text-xl' : 'text-2xl sm:text-3xl'
+                  }`}
+                >
+                  {period.clubCheckInsTotal}
+                </div>
+                <RankBadgePill badge={periodRankings?.clubCheckInsTotal} compact={isStaff} />
               </div>
               <div className="text-[11px] text-stone-500 mt-1">
                 {period.clubBreakdown.length > 0
@@ -547,9 +630,12 @@ export function MemberStatsCard({
                   return (
                     <div key={club.clubId} className="space-y-1">
                       <div className="flex items-center justify-between gap-2 text-xs">
-                        <span className="font-bold text-stone-800 truncate">
-                          {club.clubName}
-                        </span>
+                        <div className="flex items-center gap-1.5 min-w-0">
+                          <span className="font-bold text-stone-800 truncate">
+                            {club.clubName}
+                          </span>
+                          <RankBadgePill badge={periodRankings?.clubs?.[club.clubId]} compact />
+                        </div>
                         <div className="flex items-center gap-2 shrink-0">
                           {club.lastDateFormatted && (
                             <span className="text-[10px] text-stone-400 font-mono">
@@ -654,8 +740,11 @@ export function MemberStatsCard({
                   <Award className="w-3 h-3 text-emerald-600 shrink-0" />
                   <span>Volunteer Hours</span>
                 </div>
-                <div className="text-xs sm:text-sm font-bold text-stone-900 mt-1">
-                  {displayedVolunteerHours.value}
+                <div className="flex flex-wrap items-center gap-1.5 mt-1">
+                  <div className="text-xs sm:text-sm font-bold text-stone-900">
+                    {displayedVolunteerHours.value}
+                  </div>
+                  <RankBadgePill badge={activeRankings?.volunteerHours} compact />
                 </div>
                 <div className="text-[10px] text-emerald-800/80 mt-0.5 truncate" title={displayedVolunteerHours.sub}>
                   {displayedVolunteerHours.sub}

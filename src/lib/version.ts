@@ -1,4 +1,4 @@
-export const APP_VERSION = '5.12.0';
+export const APP_VERSION = '5.12.1';
 
 export interface ChangelogRelease {
   version: string;
@@ -8,6 +8,16 @@ export interface ChangelogRelease {
 }
 
 export const CHANGELOG: ChangelogRelease[] = [
+  {
+    version: '5.12.1',
+    date: '2026-12-12',
+    title: 'SM Stats Branding & Community Top-10 / Top-25% Ranking Badges',
+    changes: [
+      'Renamed "Maker Stats" to "SM Stats" across Member Profile (Passport & Stats) and Staff Reports expanded account details.',
+      'Community Ranking Badges: Automatically highlights standout categories with "#1" / "Top 2"–"Top 10" badges for members in the top 10, and "Top X%" badges for members in the top 25% across Total Donated, Events Attended, Space Visits, Club Check-Ins, individual Clubs, and Volunteer Hours (for both This Year and All Time).',
+      'Privacy-Preserving Rankings API: Computes anonymous ranks server-side on neon_kiosk (15-minute cache) without ever sending other members\' data to the browser.',
+    ],
+  },
   {
     version: '5.12.0',
     date: '2026-12-12',
