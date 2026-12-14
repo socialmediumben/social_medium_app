@@ -1,7 +1,7 @@
 :HL["/_next/static/media/1e41be92c43b3255-s.p.woff2","font",{"crossOrigin":"","type":"font/woff2"}]
 :HL["/_next/static/media/bca7023bf625e650-s.p.woff2","font",{"crossOrigin":"","type":"font/woff2"}]
 :HL["/_next/static/css/aca13ac528b9d875.css","style"]
-:HL["/_next/static/css/38e8849bc4776ffc.css","style"]
+:HL["/_next/static/css/195a478a707c1c0a.css","style"]
 2:[["children",{"s":"__PAGE__","h":160}]]
 1:[["children",{"s":"costume-contest","h":96,"c":"$Q2"}]]
-0:{"b":"CsHU8gn5DcDFAGKH0fpB9","t":{"t":{"s":"","h":80,"c":"$Q1"}}}
+0:{"b":"j68eoUM98UwfnINcxDces","t":{"t":{"s":"","h":80,"c":"$Q1"}}}

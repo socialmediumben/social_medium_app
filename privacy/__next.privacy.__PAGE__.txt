@@ -1,0 +1,51 @@
+1:"$Sreact.fragment"
+2:"static/chunks/422-2613e3c73db5a3ff.js"
+3:"static/chunks/3176-2f5b33f9df899d6f.js"
+4:"static/chunks/902-d7d77b263bbc7559.js"
+5:"static/chunks/8234-aab24306d7c68ae7.js"
+6:"static/chunks/3812-b8e7df7025cd894e.js"
+7:"static/chunks/1610-90822e523bdf4de4.js"
+8:"static/chunks/4062-33815bc5e9c43d83.js"
+9:"static/chunks/app/layout-1eeeac0516de694d.js"
+a:I[9782,["422","$2","3176","$3","902","$4","8234","$5","3812","$6","1610","$7","4062","$8","7177","$9"],"AuthProvider"]
+b:I[8234,["422","$2","3176","$3","902","$4","8234","$5","3812","$6","1610","$7","4062","$8","7177","$9"],"DevModeProvider"]
+c:I[5773,["422","$2","3176","$3","902","$4","8234","$5","3812","$6","1610","$7","4062","$8","7177","$9"],"AppShell"]
+d:I[7121,[],""]
+e:I[4581,[],""]
+15:"static/chunks/app/privacy/page-158c385b06f06d0f.js"
+16:I[209,["422","$2","9877","$15"],"default"]
+22:"ViewportBoundary"
+23:I[484,[],"$22"]
+24:"MetadataBoundary"
+25:I[484,[],"$24"]
+26:"$Sreact.suspense"
+27:I[6869,[],"IconMark"]
+:HL["/_next/static/css/aca13ac528b9d875.css","style"]
+:HL["/_next/static/css/195a478a707c1c0a.css","style"]
+10:X
+13:X
+13:C
+14:[["children",{"s":"__PAGE__","h":160,"d":{"r":["$","$1","c",{"children":[["$","div",null,{"className":"max-w-3xl mx-auto py-6 sm:py-10 space-y-6","children":["$","div",null,{"className":"p-6 sm:p-8 rounded-3xl bg-white border border-stone-200 shadow-xs space-y-6","children":[["$","div",null,{"className":"flex items-start gap-3 border-b border-stone-100 pb-5","children":[["$","div",null,{"className":"w-11 h-11 rounded-2xl bg-emerald-50 border border-emerald-200 text-emerald-600 flex items-center justify-center shrink-0","children":["$","$L16",null,{"icon":{"name":"shield-check","size":24,"node":[["path",{"d":"M20 13c0 5-3.5 7.5-7.66 8.95a1 1 0 0 1-.67-.01C7.5 20.5 4 18 4 13V6a1 1 0 0 1 1-1c2 0 4.5-1.2 6.24-2.72a1.17 1.17 0 0 1 1.52 0C14.51 3.81 17 5 19 5a1 1 0 0 1 1 1z","key":"oel41y"}],["path",{"d":"m9 12 2 2 4-4","key":"dzmm74"}]]},"className":"w-6 h-6"}]}],["$","div",null,{"children":[["$","h1",null,{"className":"font-fredoka text-2xl sm:text-3xl font-bold text-stone-900","children":"Privacy Policy"}],["$","p",null,{"className":"text-xs sm:text-sm text-stone-500 mt-0.5","children":"Social Medium Makerspace App & Google Voice Helper Chrome Extension · Last Updated December 14, 2026"}]]}]]}],["$","section",null,{"className":"space-y-2 text-sm text-stone-700 leading-relaxed","children":[["$","h2",null,{"className":"font-fredoka text-lg font-bold text-stone-900","children":"1. Social Medium — Google Voice Helper Chrome Extension"}],["$","p",null,{"children":["The ",["$","strong",null,{"children":"Social Medium — Google Voice Helper"}]," Chrome extension is an internal staff productivity tool built exclusively for authorized staff members of Social Medium Makerspace."]}],["$","ul",null,{"className":"list-disc list-inside space-y-1.5 pl-1","children":[["$","li",null,{"children":[["$","strong",null,{"children":"No Data Collection:"}]," The extension does ",["$","strong",null,{"children":"not"}]," collect, store, log, transmit, sell, or share any personal data, browsing history, phone numbers, contacts, or message contents with any third-party server or external service."]}],["$","li",null,{"children":[["$","strong",null,{"children":"Local-Only Operation:"}]," When a staff member clicks \"Text in Google Voice\" inside ",["$","code",null,{"children":"app.socialmedium.space"}],", the browser passes the recipient phone number and drafted message locally via the URL fragment (","$L17","). The extension reads that fragment locally in the browser, stores it temporarily in ","$L18"," during navigation, fills the Google Voice web compose fields on ","$L19",", and immediately clears ","$L1a","."]}],"$L1b","$L1c"]}]]}],"$L1d","$L1e","$L1f"]}]}],null,"$L20"]}],"p":"$@21","v":null,"s":"$10"}}]]
+11:[["children",{"s":"privacy","h":96,"d":{"r":["$","$1","c",{"children":[null,["$","$Ld",null,{"parallelRouterKey":"children","template":["$","$Le",null,{}]}]]}],"p":"$@12","v":"$13","s":"$10"},"c":"$Q14"}]]
+0:{"t":{"t":{"s":"","h":80,"d":{"r":["$","$1","c",{"children":[[["$","link","0",{"rel":"stylesheet","href":"/_next/static/css/aca13ac528b9d875.css","precedence":"next"}],["$","link","1",{"rel":"stylesheet","href":"/_next/static/css/195a478a707c1c0a.css","precedence":"next"}]],["$","html",null,{"lang":"en","className":"__variable_a21090 __variable_b33009 h-full antialiased","children":["$","body",null,{"className":"min-h-full flex flex-col bg-[#f4f4f4] text-stone-800 font-roboto","children":["$","$La",null,{"children":["$","$Lb",null,{"children":["$","$Lc",null,{"children":["$","$Ld",null,{"parallelRouterKey":"children","template":["$","$Le",null,{}],"notFound":[[["$","title",null,{"children":"404: This page could not be found."}],["$","div",null,{"style":{"fontFamily":"system-ui,\"Segoe UI\",Roboto,Helvetica,Arial,sans-serif,\"Apple Color Emoji\",\"Segoe UI Emoji\"","height":"100vh","textAlign":"center","display":"flex","flexDirection":"column","alignItems":"center","justifyContent":"center"},"children":["$","div",null,{"children":[["$","style",null,{"dangerouslySetInnerHTML":{"__html":"body{color:#000;background:#fff;margin:0}.next-error-h1{border-right:1px solid rgba(0,0,0,.3)}@media (prefers-color-scheme:dark){body{color:#fff;background:#000}.next-error-h1{border-right:1px solid rgba(255,255,255,.3)}}"}}],["$","h1",null,{"className":"next-error-h1","style":{"display":"inline-block","margin":"0 20px 0 0","padding":"0 23px 0 0","fontSize":24,"fontWeight":500,"verticalAlign":"top","lineHeight":"49px"},"children":404}],["$","div",null,{"style":{"display":"inline-block"},"children":["$","h2",null,{"style":{"fontSize":14,"fontWeight":400,"lineHeight":"49px","margin":0},"children":"This page could not be found."}]}]]}]}]],[]]}]}]}]}]}]}]]}],"p":"$@f","v":null,"s":"$10"},"c":"$Q11"},"h":{"r":["$","$1","h",{"children":[null,["$","$L23",null,{"children":[["$","meta","0",{"charSet":"utf-8"}],["$","meta","1",{"name":"viewport","content":"width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover"}]]}],["$","$L25",null,{"children":[["$","div",null,{"hidden":true,"children":["$","$26",null,{"name":"Next.Metadata","children":[["$","title","0",{"children":"Privacy Policy | Social Medium App"}],["$","meta","1",{"name":"description","content":"Privacy Policy for the Social Medium Makerspace App and Google Voice Helper Chrome Extension."}],["$","link","2",{"rel":"icon","href":"/favicon.ico?7161ee1d105bc9c7","type":"image/x-icon","sizes":"48x48"}],["$","$L27","3",{}]]}]}],null]}],["$","meta",null,{"name":"next-size-adjust","content":""}]]}],"p":"$@28","v":null,"s":"$10"}},"a":"$@29","u":"$@2a","b":"j68eoUM98UwfnINcxDces"}
+2b:I[8500,["422","$2","9877","$15"],""]
+2c:I[484,[],"OutletBoundary"]
+17:["$","code",null,{"children":"#sm_gv=1..."}]
+18:["$","code",null,{"children":"sessionStorage"}]
+19:["$","code",null,{"children":"voice.google.com"}]
+1a:["$","code",null,{"children":"sessionStorage"}]
+1b:["$","li",null,{"children":[["$","strong",null,{"children":"Human-in-the-Loop Control:"}]," The extension never sends text messages automatically. Staff always review the recipient and draft and click Send manually."]}]
+1c:["$","li",null,{"children":[["$","strong",null,{"children":"Minimal Scope:"}]," The extension only runs on ",["$","code",null,{"children":"voice.google.com"}]," and ",["$","code",null,{"children":"app.socialmedium.space"}]," (plus local development ",["$","code",null,{"children":"localhost:3000"}],") and requests no additional Chrome permissions."]}]
+1d:["$","section",null,{"className":"space-y-2 text-sm text-stone-700 leading-relaxed","children":[["$","h2",null,{"className":"font-fredoka text-lg font-bold text-stone-900","children":"2. Social Medium Makerspace Web App"}],["$","p",null,{"children":"The Social Medium App connects exclusively to Social Medium's authorized Neon One CRM organization account to manage member profiles, space check-ins, event registrations, tool certifications, and staff operations. Member data is never sold or shared with advertisers or unauthorized third parties."}]]}]
+1e:["$","section",null,{"className":"space-y-2 text-sm text-stone-700 leading-relaxed","children":[["$","h2",null,{"className":"font-fredoka text-lg font-bold text-stone-900","children":"3. Contact Us"}],["$","p",null,{"children":["If you have any questions about this Privacy Policy or our internal staff tools, please contact Social Medium Makerspace at"," ",["$","a",null,{"href":"mailto:info@socialmedium.space","className":"text-[#344ea2] font-semibold hover:underline","children":"info@socialmedium.space"}],"."]}]]}]
+1f:["$","div",null,{"className":"pt-4 border-t border-stone-100","children":["$","$L2b",null,{"href":"/","className":"inline-flex items-center gap-1.5 text-xs font-bold text-stone-600 hover:text-stone-900 transition-colors","children":[["$","$L16",null,{"icon":{"name":"arrow-left","size":24,"node":[["path",{"d":"m12 19-7-7 7-7","key":"1l729n"}],["path",{"d":"M19 12H5","key":"x3x0zl"}]]},"className":"w-3.5 h-3.5"}],["$","span",null,{"children":"Back to Social Medium App"}]]}]}]
+20:["$","$L2c",null,{"children":["$","$26",null,{"name":"Next.MetadataOutlet","children":"$@2d"}]}]
+10:300
+2d:null
+2a:true
+10:C
+29:0
+12:"$undefined"
+f:"$undefined"
+28:"$undefined"
+21:"$undefined"
