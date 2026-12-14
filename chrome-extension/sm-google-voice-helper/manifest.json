@@ -2,7 +2,7 @@
   "manifest_version": 3,
   "name": "Social Medium — Google Voice Helper",
   "version": "1.0.0",
-  "description": "Auto-starts new Google Voice text threads and fills message drafts opened from the Social Medium Staff Portal. Never sends automatically.",
+  "description": "Auto-starts Google Voice texts and fills message drafts from the Social Medium Staff Portal. Never sends automatically.",
   "icons": {
     "16": "icon16.png",
     "48": "icon48.png",

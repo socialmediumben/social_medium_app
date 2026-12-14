@@ -1,4 +1,4 @@
-export const APP_VERSION = '5.15.0';
+export const APP_VERSION = '5.15.1';
 
 export interface ChangelogRelease {
   version: string;
@@ -8,6 +8,15 @@ export interface ChangelogRelease {
 }
 
 export const CHANGELOG: ChangelogRelease[] = [
+  {
+    version: '5.15.1',
+    date: '2026-12-14',
+    title: 'Public Privacy Policy Page & Chrome Web Store Packaging Fix',
+    changes: [
+      'Added public Privacy Policy page at /privacy/ covering the Social Medium App and the Google Voice Helper Chrome Extension for Chrome Web Store private publishing.',
+      'Shortened Chrome extension manifest description to 119 characters to meet the Chrome Web Store 132-character limit and updated packaged extension ZIPs.',
+    ],
+  },
   {
     version: '5.15.0',
     date: '2026-12-14',
