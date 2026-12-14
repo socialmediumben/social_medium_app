@@ -550,8 +550,9 @@ export function CreateParticipantModal({
                       className="w-full px-2.5 py-1.5 rounded-lg border border-stone-200 bg-white text-xs font-semibold text-stone-800 cursor-pointer"
                     >
                       <option value="">Untagged</option>
-                      <option value="Participant">Participant</option>
+                      <option value="Lead">Lead</option>
                       <option value="Special Interests">Special Interests</option>
+                      <option value="Participant">Participant</option>
                       <option value="Active">Active</option>
                       <option value="Leader">Leader</option>
                     </select>

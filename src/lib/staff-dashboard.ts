@@ -558,10 +558,14 @@ export async function fetchDashboardActivities(): Promise<DashboardActivity[]> {
   const res = await fetch(`${NEON_PROXY_URL}/api/activities`);
   const data = await parseJsonSafe(res);
   const raw: DashboardActivity[] = Array.isArray(data.searchResults) ? data.searchResults : [];
-  // Exclude Store Self-Checkout activities from all dashboard reports and metrics
+  // Exclude Store Self-Checkout and automated Funnel Stage Change audit logs
   const cleaned = raw.filter((a) => {
     const subj = (a['Activity Subject'] || '').trim().toLowerCase();
-    return !subj.startsWith('store self-checkout') && !subj.includes('store self-checkout');
+    return (
+      !subj.startsWith('store self-checkout') &&
+      !subj.includes('store self-checkout') &&
+      !subj.startsWith('funnel stage change')
+    );
   });
   cleaned.sort((a, b) => {
     const ta = new Date(a['Activity Date'] || 0).getTime();

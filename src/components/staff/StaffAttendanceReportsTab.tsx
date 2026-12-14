@@ -96,7 +96,7 @@ type QueueTab = 'hot' | 'new' | 'lmbnt' | 'lqbnt' | 'atbnty';
 type OutreachReportTab = 'interests' | 'clubs';
 type InterestMatchMode = 'any' | 'all';
 type VerifiedFilter = 'Known' | 'Unknown' | 'All';
-type FunnelFilter = 'All' | 'Untagged' | 'Special Interests' | 'Participant' | 'Active' | 'Leader' | 'Nope';
+type FunnelFilter = 'All' | 'Untagged' | 'Lead' | 'Special Interests' | 'Participant' | 'Active' | 'Leader' | 'Nope';
 type ContactsStatusFilter = 'all' | 'hot' | 'new' | 'active_checked_in' | 'lmbnt' | 'lqbnt' | 'atbnty' | 'snoozed' | 'nope' | 'never_checked_in';
 type MinorFilter = 'exclude_minors' | 'adults_only' | 'all' | 'minors_only' | 'minor_unknown';
 type OutreachRecencyFilter = 'all' | 'hide_7d' | 'hide_14d' | 'hide_30d' | 'never' | 'contacted';
@@ -382,6 +382,7 @@ interface AggregatedAccountClubMatch {
 
 const FUNNEL_STAGE_OPTIONS: Array<{ value: FunnelStage; label: string }> = [
   { value: '', label: 'Untagged' },
+  { value: 'Lead', label: 'Lead' },
   { value: 'Special Interests', label: 'Special Interests' },
   { value: 'Participant', label: 'Participant' },
   { value: 'Active', label: 'Active' },
@@ -509,6 +510,8 @@ function funnelBadgeClasses(stage: FunnelStage): string {
       return 'bg-sky-100 text-sky-800 border-sky-200';
     case 'Special Interests':
       return 'bg-amber-100 text-amber-800 border-amber-200';
+    case 'Lead':
+      return 'bg-cyan-100 text-cyan-800 border-cyan-200';
     case 'Nope':
       return 'bg-stone-200 text-stone-700 border-stone-300';
     default:
@@ -3336,6 +3339,7 @@ export function StaffAttendanceReportsTab({
             >
               <option value="All">Funnel: All Stages</option>
               <option value="Untagged">Funnel: Untagged</option>
+              <option value="Lead">Funnel: Lead</option>
               <option value="Special Interests">Funnel: Special Interests</option>
               <option value="Participant">Funnel: Participant</option>
               <option value="Active">Funnel: Active</option>

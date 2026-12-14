@@ -42,6 +42,7 @@ import {
   CreateStaffParticipantResponse,
   RewardBuddyBucksInput,
   RewardBuddyBucksResponse,
+  StaffHighlightsData,
 } from './types';
 import { calculateLevelFromXp } from './gamification';
 import { isSandboxAccount, INITIAL_SANDBOX_MEMBER } from './sandbox';
@@ -473,6 +474,7 @@ export async function fetchMemberProfileByAccountId(
       if (fieldId === '127' || fieldName === 'funnel stage') {
         const stageMap: Record<string, FunnelStage> = {
           nope: 'Nope',
+          lead: 'Lead',
           'special interests': 'Special Interests',
           participant: 'Participant',
           active: 'Active',
@@ -5010,6 +5012,32 @@ export async function rewardParticipantBuddyBucks(
     return {
       success: false,
       error: err?.message || 'Network error rewarding Buddy Bucks.',
+    };
+  }
+}
+
+/**
+ * Staff-only: Fetches the Staff Highlights report (Membership Changes, Funnel Stage Changes,
+ * and Failed Transactions) from the Neon One backend proxy.
+ */
+export async function fetchStaffHighlights(
+  forceRefresh = false
+): Promise<{ success: boolean; data?: StaffHighlightsData; error?: string }> {
+  try {
+    const url = `${NEON_PROXY_URL}/api/staff/highlights${forceRefresh ? '?refresh=true' : ''}`;
+    const res = await fetch(url, { cache: 'no-store' });
+    const data = await res.json().catch(() => null);
+    if (!res.ok || !data?.success) {
+      return {
+        success: false,
+        error: data?.error || `Failed to load Staff Highlights (HTTP ${res.status}).`,
+      };
+    }
+    return { success: true, data };
+  } catch (err: any) {
+    return {
+      success: false,
+      error: err?.message || 'Network error loading Staff Highlights.',
     };
   }
 }

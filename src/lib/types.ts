@@ -486,6 +486,7 @@ export interface SpecialInterestOption {
 export type FunnelStage =
   | ''
   | 'Nope'
+  | 'Lead'
   | 'Special Interests'
   | 'Participant'
   | 'Active'
@@ -1023,6 +1024,109 @@ export interface StaffStatsLeaderboard {
   thisYear: StaffPeriodLeaderboard;
   allTime: StaffPeriodLeaderboard;
   volunteerHours: StaffLeaderboardCategory;
+}
+
+// ==========================================
+// STAFF OPERATIONS "HIGHLIGHTS" TAB
+// ==========================================
+
+export type MembershipChangeType =
+  | 'new_member'
+  | 'upgrade_to_full'
+  | 'downgrade_to_club'
+  | 'tier_change'
+  | 'rejoined'
+  | 'canceled';
+
+export interface MembershipChangeHighlight {
+  id: string;
+  changeType: MembershipChangeType;
+  changeLabel: string;
+  accountId: string;
+  memberName: string;
+  email: string;
+  phone: string;
+  date: string;
+  dateFormatted: string;
+  fromLevel: string | null;
+  toLevel: string | null;
+  fromTier: 'full' | 'club' | null;
+  toTier: 'full' | 'club' | null;
+  amount: number;
+  currentStatus: string;
+  detail: string;
+}
+
+export interface FunnelStageChangeHighlight {
+  id: string;
+  activityId: string;
+  accountId: string;
+  memberName: string;
+  date: string;
+  dateFormatted: string;
+  fromStage: FunnelStage | string;
+  toStage: FunnelStage | string;
+  fromLabel: string;
+  toLabel: string;
+  changedBy: string;
+  source: string;
+  note: string;
+}
+
+export interface FunnelBreakdownSummary {
+  Lead: number;
+  'Special Interests': number;
+  Participant: number;
+  Active: number;
+  Leader: number;
+  Nope: number;
+  Untagged: number;
+  total: number;
+}
+
+export type FailedTransactionCategory = 'membership' | 'store' | 'event' | 'donation' | 'other';
+
+export interface FailedTransactionHighlight {
+  id: string;
+  accountId: string;
+  memberName: string;
+  email: string;
+  phone: string;
+  accountMembershipStatus: string;
+  date: string;
+  dateFormatted: string;
+  amount: number;
+  category: FailedTransactionCategory;
+  itemDescription: string;
+  membershipLevel: string | null;
+  originCategory: string;
+  originDetail: string;
+  tenderType: string;
+  cardType: string | null;
+  cardLast4: string | null;
+  cardExpiration: string | null;
+  paymentNote: string;
+  resolved: boolean;
+  resolvedDate: string | null;
+  resolvedDateFormatted: string;
+}
+
+export interface StaffHighlightsData {
+  success: boolean;
+  generatedAt: string;
+  cached?: boolean;
+  todayISO: string;
+  membershipChanges: MembershipChangeHighlight[];
+  funnelStageChanges: FunnelStageChangeHighlight[];
+  funnelBreakdown: FunnelBreakdownSummary;
+  failedTransactions: FailedTransactionHighlight[];
+  summary: {
+    totalMembershipChanges: number;
+    totalFunnelStageChanges: number;
+    totalFailedTransactions: number;
+    unresolvedFailedTransactions: number;
+  };
+  error?: string;
 }
 
 

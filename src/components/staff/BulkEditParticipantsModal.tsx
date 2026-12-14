@@ -55,10 +55,11 @@ interface BulkEditParticipantsModalProps {
 }
 
 const FUNNEL_OPTIONS: Array<{ value: FunnelStage; label: string }> = [
+  { value: 'Lead', label: 'Lead' },
+  { value: 'Special Interests', label: 'Special Interests' },
   { value: 'Participant', label: 'Participant' },
   { value: 'Active', label: 'Active' },
   { value: 'Leader', label: 'Leader' },
-  { value: 'Special Interests', label: 'Special Interests' },
   { value: '', label: 'Untagged (Clear)' },
   { value: 'Nope', label: 'Nope (Exclude)' },
 ];

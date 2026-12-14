@@ -1,4 +1,4 @@
-export const APP_VERSION = '5.13.0';
+export const APP_VERSION = '5.14.0';
 
 export interface ChangelogRelease {
   version: string;
@@ -8,6 +8,16 @@ export interface ChangelogRelease {
 }
 
 export const CHANGELOG: ChangelogRelease[] = [
+  {
+    version: '5.14.0',
+    date: '2026-12-14',
+    title: 'Staff Operations "Highlights" Tab & "Lead" Funnel Stage Support',
+    changes: [
+      'New Staff Highlights Tab (/staff?tab=highlights): Executive pulse feed tracking (1) Changes in Membership (new & rejoined members, Club → Full upgrades, Full → Club downgrades, tier switches, and canceled/lapsed memberships), (2) Funnel Stage Transitions with live Current Funnel distribution, and (3) Failed Transactions with automatic Unresolved vs. Resolved Later detection and 1-click Google Voice / Email follow-up.',
+      'Full "Lead" Funnel Stage Integration: Added the new "Lead" Funnel Stage (Neon One Field 127, Option #114) across Retention Reports, Outreach Reports, Contacts, Bulk Edit, New Participant Intake, and the neon_kiosk backend so accounts tagged as Lead sync and filter cleanly everywhere.',
+      'Permanent Funnel Stage Audit Tracking: Updated neon_kiosk to permanently log Funnel Stage transitions (both from Social Medium App edits and direct Neon One CRM changes detected on sync) as lightweight audit activities excluded from check-ins and dashboard charts.',
+    ],
+  },
   {
     version: '5.13.0',
     date: '2026-12-14',

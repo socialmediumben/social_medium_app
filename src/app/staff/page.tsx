@@ -14,9 +14,11 @@ import {
   Contact,
   Megaphone,
   Trophy,
+  Sparkles,
 } from 'lucide-react';
 import Link from 'next/link';
 import { StaffDashboardTab } from '@/components/staff/StaffDashboardTab';
+import { StaffHighlightsTab } from '@/components/staff/StaffHighlightsTab';
 import { StaffActivityTab } from '@/components/staff/StaffActivityTab';
 import { StaffCertificationRequestsTab } from '@/components/staff/StaffCertificationRequestsTab';
 import { StaffAttendanceReportsTab } from '@/components/staff/StaffAttendanceReportsTab';
@@ -26,9 +28,10 @@ import {
   refreshCertificationRequests,
 } from '@/lib/certifications';
 
-type StaffTabKey = 'dashboard' | 'retention' | 'outreach' | 'leaderboard' | 'contacts' | 'activity' | 'cert-requests';
+type StaffTabKey = 'dashboard' | 'highlights' | 'retention' | 'outreach' | 'leaderboard' | 'contacts' | 'activity' | 'cert-requests';
 
 function resolveTabParam(param: string | null): StaffTabKey {
+  if (param === 'highlights') return 'highlights';
   if (param === 'retention' || param === 'attendance') return 'retention';
   if (param === 'outreach') return 'outreach';
   if (param === 'leaderboard') return 'leaderboard';
@@ -137,6 +140,8 @@ function StaffPageContent() {
           <p className="text-stone-600 text-xs sm:text-sm mt-1">
             {activeTab === 'dashboard'
               ? 'View live event attendance, check-in trends, and member activity ledger.'
+              : activeTab === 'highlights'
+              ? 'Track membership changes (new, Club ↔ Full upgrades/downgrades, cancellations), Funnel Stage transitions, and failed transactions.'
               : activeTab === 'retention'
               ? 'Work through rolling check-in retention queues, track Hot/Cold leads, and reach out via Google Voice.'
               : activeTab === 'outreach'
@@ -164,6 +169,19 @@ function StaffPageContent() {
           >
             <BarChart3 className="w-4 h-4 text-indigo-600" />
             <span>Dashboard</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => handleTabChange('highlights')}
+            className={`px-3.5 py-2 rounded-xl text-xs sm:text-sm font-bold flex items-center gap-2 transition-all cursor-pointer ${
+              activeTab === 'highlights'
+                ? 'bg-sky-600 text-white shadow-sm'
+                : 'text-stone-600 hover:text-stone-900'
+            }`}
+          >
+            <Sparkles className={`w-4 h-4 ${activeTab === 'highlights' ? 'text-sky-200' : 'text-sky-600'}`} />
+            <span>Highlights</span>
           </button>
 
           <button
@@ -254,6 +272,8 @@ function StaffPageContent() {
       {/* Active Tab Content */}
       {activeTab === 'dashboard' ? (
         <StaffDashboardTab />
+      ) : activeTab === 'highlights' ? (
+        <StaffHighlightsTab />
       ) : activeTab === 'retention' ? (
         <StaffAttendanceReportsTab key="retention" staffMember={member} viewMode="retention" />
       ) : activeTab === 'outreach' ? (
