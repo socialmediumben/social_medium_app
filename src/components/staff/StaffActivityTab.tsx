@@ -16,7 +16,6 @@ import {
   Tag,
   ArrowLeft,
   X,
-  ExternalLink,
   ChevronRight,
   Plus,
   Check,
@@ -279,11 +278,11 @@ export function StaffActivityTab() {
 
         <div className="flex items-center gap-2">
           <Link
-            href="/neon-dashboard"
+            href="/staff?tab=dashboard"
             className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-white border border-stone-200 text-stone-700 hover:text-stone-900 hover:bg-stone-50 font-semibold text-xs transition-colors shadow-xs"
           >
-            <span>Neon Dashboard</span>
-            <ExternalLink className="w-3.5 h-3.5 text-stone-400" />
+            <span>Staff Dashboard</span>
+            <ChevronRight className="w-3.5 h-3.5 text-stone-400" />
           </Link>
         </div>
       </div>
@@ -316,7 +315,7 @@ export function StaffActivityTab() {
               <span>Log Another Activity</span>
             </button>
             <Link
-              href="/neon-dashboard"
+              href="/staff?tab=dashboard"
               className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-stone-100 hover:bg-stone-200 text-stone-800 font-semibold text-xs transition-colors shadow-xs"
             >
               <span>View in Dashboard</span>

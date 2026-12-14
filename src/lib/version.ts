@@ -1,4 +1,4 @@
-export const APP_VERSION = '5.12.2';
+export const APP_VERSION = '5.13.0';
 
 export interface ChangelogRelease {
   version: string;
@@ -8,6 +8,16 @@ export interface ChangelogRelease {
 }
 
 export const CHANGELOG: ChangelogRelease[] = [
+  {
+    version: '5.13.0',
+    date: '2026-12-14',
+    title: 'Native Staff Dashboard Rebuild (Unified Report Tab Experience)',
+    changes: [
+      'Fully Native Staff Dashboard (/staff?tab=dashboard): Rebuilt the entire Staff Dashboard directly in Next.js, React, TypeScript, Tailwind CSS, and bundled Chart.js — completely replacing the legacy iframe and deleting the separate static public/neon-dashboard-app/ bundle.',
+      'Cohesive Report Tab Styling: Matched the hero banner, light-mode card layout, KPI summary strip, typography, and controls of Retention Reports, Outreach Reports, Leaderboard, and Contacts so the Dashboard feels 100% native to Social Medium.',
+      'Full Analytics Feature Parity: Preserved Global & per-section Date Range filters (all 18 relative presets), Event Attendance bar chart, Check-Ins Over Time with Mon–Sun 3-state toggle cards, cumulative Activities by Staff Member with Overall Avg line, weekly Club Check-Ins with per-club & overall averages, searchable/sortable/filterable Activity Ledger with CSV export, Save/Load named presets + JSON export/import, scoped Print support, and Backend Email Digest / API settings modal.',
+    ],
+  },
   {
     version: '5.12.2',
     date: '2026-12-12',
