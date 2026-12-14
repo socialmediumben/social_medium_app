@@ -1,4 +1,4 @@
-export const APP_VERSION = '5.14.0';
+export const APP_VERSION = '5.15.0';
 
 export interface ChangelogRelease {
   version: string;
@@ -8,6 +8,15 @@ export interface ChangelogRelease {
 }
 
 export const CHANGELOG: ChangelogRelease[] = [
+  {
+    version: '5.15.0',
+    date: '2026-12-14',
+    title: 'Google Voice Helper Chrome Extension & Multi-Account Support',
+    changes: [
+      'Social Medium Google Voice Helper Chrome Extension: Added a lightweight Manifest V3 Chrome extension (downloadable right inside the app via "Install GV Helper") that automatically clicks "Send new message", enters the contact\'s phone number, and fills your drafted outreach message on voice.google.com — leaving staff 1 click away from Send (never auto-sends).',
+      'Live Extension Detection & Account Slot Picker: Staff Outreach Drawer and Staff Highlights now automatically detect when the Chrome extension is installed ("GV Helper Active") and let each browser pick its Google Voice account slot (/u/0/ through /u/4/) so links always open the Social Medium Google account.',
+    ],
+  },
   {
     version: '5.14.0',
     date: '2026-12-14',

@@ -54,6 +54,7 @@ import {
   CreditCard,
   UserPlus,
   Coins,
+  Puzzle,
 } from 'lucide-react';
 import {
   MemberProfile,
@@ -77,7 +78,16 @@ import { SecretBubbleModal } from './SecretBubbleModal';
 import { BulkEditParticipantsModal, BulkEditTab } from './BulkEditParticipantsModal';
 import { CreateParticipantModal } from './CreateParticipantModal';
 import { RewardBuddyBucksModal } from './RewardBuddyBucksModal';
+import { GoogleVoiceHelperModal } from './GoogleVoiceHelperModal';
 import { MemberStatsCard } from '@/components/MemberStatsCard';
+import {
+  toE164Phone,
+  getGoogleVoiceTextUrl,
+  getGoogleVoiceCallUrl,
+  getGoogleVoiceInboxUrl,
+  getGoogleVoiceHelperVersion,
+  getGoogleVoiceAccountIndex,
+} from '@/lib/google-voice';
 import {
   fetchRetentionReports,
   updateRetentionParticipant,
@@ -390,30 +400,6 @@ const FUNNEL_STAGE_OPTIONS: Array<{ value: FunnelStage; label: string }> = [
   { value: 'Nope', label: 'Nope (Exclude)' },
 ];
 
-/**
- * Formats a US phone number into E.164 (+1XXXXXXXXXX) for Google Voice deep links.
- */
-function toE164Phone(rawPhone: string): string | null {
-  if (!rawPhone) return null;
-  const digits = rawPhone.replace(/\D/g, '');
-  if (digits.length === 10) return `+1${digits}`;
-  if (digits.length === 11 && digits.startsWith('1')) return `+${digits}`;
-  if (digits.length >= 10 && rawPhone.trim().startsWith('+')) return `+${digits}`;
-  return null;
-}
-
-function getGoogleVoiceTextUrl(rawPhone: string): string | null {
-  const e164 = toE164Phone(rawPhone);
-  if (!e164) return null;
-  return `https://voice.google.com/u/0/messages?itemId=t.${encodeURIComponent(e164)}`;
-}
-
-function getGoogleVoiceCallUrl(rawPhone: string): string | null {
-  const e164 = toE164Phone(rawPhone);
-  if (!e164) return null;
-  return `https://voice.google.com/u/0/calls?a=nc,${encodeURIComponent(e164)}`;
-}
-
 function fillTemplate(
   templateBody: string,
   p: RetentionParticipant,
@@ -628,6 +614,21 @@ export function StaffAttendanceReportsTab({
 
   // Multi-row Bulk Selection & Bulk Edit Modal state
   const [selectedAccountIds, setSelectedAccountIds] = useState<string[]>([]);
+  // Google Voice Helper Extension detection & settings modal
+  const [gvHelperVersion, setGvHelperVersion] = useState<string | null>(() => getGoogleVoiceHelperVersion());
+  const [gvAccountIndex, setGvAccountIndex] = useState<string>(() => getGoogleVoiceAccountIndex());
+  const [isGvHelperModalOpen, setIsGvHelperModalOpen] = useState<boolean>(false);
+
+  useEffect(() => {
+    const onReady = () => setGvHelperVersion(getGoogleVoiceHelperVersion());
+    const onSettings = () => setGvAccountIndex(getGoogleVoiceAccountIndex());
+    window.addEventListener('sm_gv_helper_ready', onReady);
+    window.addEventListener('sm_gv_settings_updated', onSettings);
+    return () => {
+      window.removeEventListener('sm_gv_helper_ready', onReady);
+      window.removeEventListener('sm_gv_settings_updated', onSettings);
+    };
+  }, []);
   const [lastSelectedAccountId, setLastSelectedAccountId] = useState<string | null>(null);
   const [bulkEditModalTab, setBulkEditModalTab] = useState<BulkEditTab | null>(null);
 
@@ -1518,21 +1519,32 @@ export function StaffAttendanceReportsTab({
   };
 
   const handleOpenGoogleVoiceText = async (participant: RetentionParticipant) => {
-    const gvUrl = getGoogleVoiceTextUrl(participant.phone);
+    const draft = messageDraft.trim();
+    const gvUrl = getGoogleVoiceTextUrl(participant.phone, {
+      name: participant.name,
+      message: draft,
+      accountIndex: gvAccountIndex,
+    });
     if (!gvUrl) {
       showToast('error', 'No valid 10-digit phone number on file for Google Voice.');
       return;
     }
-    if (messageDraft.trim()) {
+    if (draft) {
       try {
-        await navigator.clipboard.writeText(messageDraft.trim());
+        await navigator.clipboard.writeText(draft);
         setCopiedState('message');
         setTimeout(() => setCopiedState(null), 3000);
       } catch (_) {}
     }
     setOutreachChannel('text');
     window.open(gvUrl, '_blank', 'noopener,noreferrer');
-    showToast('success', 'Message copied to clipboard! Paste & send in Google Voice.');
+    const helperVer = getGoogleVoiceHelperVersion();
+    showToast(
+      'success',
+      helperVer
+        ? 'Opening Google Voice — GV Helper will start the message & fill your draft!'
+        : 'Message copied to clipboard! Paste & send in Google Voice (or install GV Helper for 1-click compose).'
+    );
   };
 
   const handleDrawerOutcome = async (
@@ -6744,7 +6756,7 @@ export function StaffAttendanceReportsTab({
                       </button>
 
                       <a
-                        href={getGoogleVoiceCallUrl(drawerParticipant.phone) || '#'}
+                        href={getGoogleVoiceCallUrl(drawerParticipant.phone, gvAccountIndex) || '#'}
                         target="_blank"
                         rel="noopener noreferrer"
                         onClick={() => setOutreachChannel('call')}
@@ -6771,14 +6783,27 @@ export function StaffAttendanceReportsTab({
                       </button>
 
                       <a
-                        href="https://voice.google.com/u/0/messages"
+                        href={getGoogleVoiceInboxUrl(gvAccountIndex)}
                         target="_blank"
                         rel="noopener noreferrer"
                         className="px-2.5 py-1.5 rounded-lg bg-stone-100 hover:bg-stone-200 text-stone-700 text-xs font-semibold inline-flex items-center gap-1"
                       >
-                        <span>New GV Message</span>
+                        <span>GV Inbox (/u/{gvAccountIndex})</span>
                         <ExternalLink className="w-3 h-3" />
                       </a>
+
+                      <button
+                        type="button"
+                        onClick={() => setIsGvHelperModalOpen(true)}
+                        className={`px-2.5 py-1.5 rounded-lg border text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer transition-colors ${
+                          gvHelperVersion
+                            ? 'bg-emerald-50 hover:bg-emerald-100 border-emerald-200 text-emerald-800'
+                            : 'bg-amber-50 hover:bg-amber-100 border-amber-200 text-amber-900'
+                        }`}
+                      >
+                        <Puzzle className="w-3.5 h-3.5" />
+                        <span>{gvHelperVersion ? 'GV Helper Active' : 'Install GV Helper'}</span>
+                      </button>
 
                       <a
                         href={`sms:${toE164Phone(drawerParticipant.phone)}?&body=${encodeURIComponent(messageDraft)}`}
@@ -7045,6 +7070,12 @@ export function StaffAttendanceReportsTab({
             }`
           );
         }}
+      />
+
+      {/* Google Voice Helper Chrome Extension Setup & Multi-Account Picker Modal */}
+      <GoogleVoiceHelperModal
+        isOpen={isGvHelperModalOpen}
+        onClose={() => setIsGvHelperModalOpen(false)}
       />
     </div>
   );

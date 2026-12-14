@@ -23,6 +23,7 @@ import {
   BarChart3,
   Info,
   AlertCircle,
+  Puzzle,
 } from 'lucide-react';
 import { useDevMode } from '@/context/DevModeContext';
 import {
@@ -32,7 +33,14 @@ import {
   StaffHighlightsData,
 } from '@/lib/types';
 import { fetchStaffHighlights } from '@/lib/neon';
+import {
+  getGoogleVoiceAccountIndex,
+  getGoogleVoiceCallUrl,
+  getGoogleVoiceHelperVersion,
+  getGoogleVoiceTextUrl,
+} from '@/lib/google-voice';
 import { MemberStatsCard } from '@/components/MemberStatsCard';
+import { GoogleVoiceHelperModal } from './GoogleVoiceHelperModal';
 
 type TimeframePreset = '7d' | '30d' | '90d' | 'this_year' | 'all' | 'custom';
 type MembershipFilter = 'all' | 'new' | 'upgrade_to_full' | 'downgrade_to_club' | 'tier_change' | 'canceled';
@@ -55,25 +63,6 @@ function getLocalISODate(offsetDays = 0): string {
   const m = String(d.getMonth() + 1).padStart(2, '0');
   const day = String(d.getDate()).padStart(2, '0');
   return `${y}-${m}-${day}`;
-}
-
-function toE164Phone(rawPhone: string): string | null {
-  if (!rawPhone) return null;
-  const digits = rawPhone.replace(/\D/g, '');
-  if (digits.length === 10) return `+1${digits}`;
-  if (digits.length === 11 && digits.startsWith('1')) return `+${digits}`;
-  if (digits.length >= 10 && rawPhone.trim().startsWith('+')) return `+${digits}`;
-  return null;
-}
-
-function getGoogleVoiceTextUrl(rawPhone: string): string | null {
-  const e164 = toE164Phone(rawPhone);
-  return e164 ? `https://voice.google.com/u/0/messages?itemId=t.${encodeURIComponent(e164)}` : null;
-}
-
-function getGoogleVoiceCallUrl(rawPhone: string): string | null {
-  const e164 = toE164Phone(rawPhone);
-  return e164 ? `https://voice.google.com/u/0/calls?a=nc,${encodeURIComponent(e164)}` : null;
 }
 
 function funnelStagePillClasses(stage: string): string {
@@ -174,6 +163,22 @@ export function StaffHighlightsTab() {
     name: string;
     membershipStatus?: string;
   } | null>(null);
+
+  // Google Voice Helper Extension state
+  const [gvHelperVersion, setGvHelperVersion] = useState<string | null>(() => getGoogleVoiceHelperVersion());
+  const [gvAccountIndex, setGvAccountIndex] = useState<string>(() => getGoogleVoiceAccountIndex());
+  const [isGvHelperModalOpen, setIsGvHelperModalOpen] = useState(false);
+
+  useEffect(() => {
+    const onReady = () => setGvHelperVersion(getGoogleVoiceHelperVersion());
+    const onSettings = () => setGvAccountIndex(getGoogleVoiceAccountIndex());
+    window.addEventListener('sm_gv_helper_ready', onReady);
+    window.addEventListener('sm_gv_settings_updated', onSettings);
+    return () => {
+      window.removeEventListener('sm_gv_helper_ready', onReady);
+      window.removeEventListener('sm_gv_settings_updated', onSettings);
+    };
+  }, []);
 
   const isLoading = !data && !error;
 
@@ -368,7 +373,20 @@ export function StaffHighlightsTab() {
           )}
         </div>
 
-        <div className="flex items-center gap-2 self-start lg:self-auto shrink-0">
+        <div className="flex flex-wrap items-center gap-2 self-start lg:self-auto shrink-0">
+          <button
+            type="button"
+            onClick={() => setIsGvHelperModalOpen(true)}
+            className={`px-3 py-2 rounded-xl border font-semibold text-xs transition-colors inline-flex items-center gap-1.5 cursor-pointer ${
+              gvHelperVersion
+                ? 'bg-emerald-500/20 hover:bg-emerald-500/30 border-emerald-400/40 text-emerald-200'
+                : 'bg-white/10 hover:bg-white/20 border-white/15 text-stone-200'
+            }`}
+          >
+            <Puzzle className="w-3.5 h-3.5" />
+            <span>{gvHelperVersion ? 'GV Helper Active' : 'GV Helper'}</span>
+          </button>
+
           <button
             type="button"
             disabled={isRefreshing || isLoading}
@@ -580,8 +598,11 @@ export function StaffHighlightsTab() {
               <ul className="divide-y divide-stone-100">
                 {visibleMembershipChanges.map((item) => {
                   const style = membershipChangeBadgeStyle(item.changeType);
-                  const gvText = getGoogleVoiceTextUrl(item.phone);
-                  const gvCall = getGoogleVoiceCallUrl(item.phone);
+                  const gvText = getGoogleVoiceTextUrl(item.phone, {
+                    name: item.memberName,
+                    accountIndex: gvAccountIndex,
+                  });
+                  const gvCall = getGoogleVoiceCallUrl(item.phone, gvAccountIndex);
 
                   return (
                     <li
@@ -909,8 +930,11 @@ export function StaffHighlightsTab() {
               <ul className="divide-y divide-stone-100">
                 {visibleFailedTx.map((tx) => {
                   const catBadge = failedCategoryBadge(tx.category);
-                  const gvText = getGoogleVoiceTextUrl(tx.phone);
-                  const gvCall = getGoogleVoiceCallUrl(tx.phone);
+                  const gvText = getGoogleVoiceTextUrl(tx.phone, {
+                    name: tx.memberName,
+                    accountIndex: gvAccountIndex,
+                  });
+                  const gvCall = getGoogleVoiceCallUrl(tx.phone, gvAccountIndex);
 
                   return (
                     <li
@@ -1080,6 +1104,11 @@ export function StaffHighlightsTab() {
           </div>
         </div>
       )}
+
+      <GoogleVoiceHelperModal
+        isOpen={isGvHelperModalOpen}
+        onClose={() => setIsGvHelperModalOpen(false)}
+      />
     </div>
   );
 }
