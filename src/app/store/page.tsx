@@ -55,10 +55,15 @@ export default function StoreAndDonatePage() {
   const [customItemPrice, setCustomItemPrice] = useState('');
   const [showCustomModal, setShowCustomModal] = useState(false);
 
-  // Top-Up / Settle Payment Modal Form
+  // Top-Up / Settle Payment Modal Form (2-step: 1. Open donation form, 2. Confirm completed payment)
   const [showTopUpModal, setShowTopUpModal] = useState(false);
   const [topUpInput, setTopUpInput] = useState('25');
   const [isApplyingTopUp, setIsApplyingTopUp] = useState(false);
+  const [pendingPayment, setPendingPayment] = useState<{
+    amount: number;
+    purpose: 'tab_settle' | 'top_up';
+    donationUrl: string;
+  } | null>(null);
 
   // Sync balance across tabs / components
   useEffect(() => {
@@ -120,14 +125,29 @@ export default function StoreAndDonatePage() {
   const tabDebt = Math.abs(balance);
   const remainingTabAllowance = Math.max(0, MAX_STORE_TAB_LIMIT - (isTab ? tabDebt : 0));
 
+  const handleStartDonationFlow = (purpose: 'tab_settle' | 'top_up', amount: number) => {
+    if (!member?.accountId || amount <= 0) return;
+    const rounded = Math.round(amount * 100) / 100;
+    const donationUrl = getNeonDonationUrl(purpose, rounded, member.accountId);
+    setPendingPayment({ amount: rounded, purpose, donationUrl });
+    setShowTopUpModal(true);
+  };
+
+  const closePaymentModal = () => {
+    if (isApplyingTopUp) return;
+    setShowTopUpModal(false);
+    setPendingPayment(null);
+  };
+
   const handleApplyTopUp = async (amount: number) => {
     if (!member?.accountId || amount <= 0) return;
     setIsApplyingTopUp(true);
     try {
-      const res = await topUpMemberStoreBalance(member.accountId, amount);
+      const res = await topUpMemberStoreBalance(member.accountId, amount, balance);
       if (res.success) {
         updateMember({ storeBalance: res.newBalance });
         setShowTopUpModal(false);
+        setPendingPayment(null);
         setCheckoutNotice({
           type: 'success',
           text: res.debtCleared > 0
@@ -407,11 +427,12 @@ export default function StoreAndDonatePage() {
                         <a
                           href={getNeonDonationUrl('tab_settle', tabDebt, member.accountId)}
                           target="_blank"
-                          rel="noreferrer"
+                          rel="noopener noreferrer"
+                          onClick={() => handleStartDonationFlow('tab_settle', tabDebt)}
                           className="px-3.5 py-1.5 rounded-xl bg-amber-500 hover:bg-amber-600 text-stone-950 font-bold text-xs transition-colors flex items-center gap-1.5 shadow-xs cursor-pointer"
-                          title="Settle your active tab securely online"
+                          title="Open the donation form to pay your active tab, then confirm to clear it"
                         >
-                          <span>Settle Tab (${tabDebt.toFixed(2)})</span>
+                          <span>Pay / Settle Tab (${tabDebt.toFixed(2)})</span>
                           <ExternalLink className="w-3.5 h-3.5" />
                         </a>
                       </div>
@@ -420,9 +441,10 @@ export default function StoreAndDonatePage() {
                       <a
                         href={getNeonDonationUrl('top_up', 25, member.accountId)}
                         target="_blank"
-                        rel="noreferrer"
+                        rel="noopener noreferrer"
+                        onClick={() => handleStartDonationFlow('top_up', 25)}
                         className="px-3.5 py-1.5 rounded-xl bg-stone-900 hover:bg-stone-800 text-white font-semibold text-xs transition-colors flex items-center gap-1.5 shadow-xs cursor-pointer"
-                        title="Add $25.00 funds / buy gift card credit online"
+                        title="Open the donation form to add $25.00 wallet credit, then confirm"
                       >
                         <Plus className="w-3.5 h-3.5 text-emerald-400" />
                         <span>Top Up Wallet ($25.00)</span>
@@ -430,12 +452,15 @@ export default function StoreAndDonatePage() {
                       </a>
                       <button
                         type="button"
-                        onClick={() => setShowTopUpModal(true)}
+                        onClick={() => {
+                          setPendingPayment(null);
+                          setShowTopUpModal(true);
+                        }}
                         className="px-3 py-1.5 rounded-xl border border-stone-300 hover:border-emerald-500 hover:bg-emerald-50/50 text-stone-700 text-xs font-semibold transition-colors flex items-center gap-1 cursor-pointer"
-                        title="Record payment or adjust wallet after paying online"
+                        title="Pay tab or top up wallet with a custom amount"
                       >
-                        <Check className="w-3.5 h-3.5 text-emerald-600" />
-                        <span>Confirm Payment</span>
+                        <DollarSign className="w-3.5 h-3.5 text-emerald-600" />
+                        <span>Pay / Top Up</span>
                       </button>
                     </div>
                   </div>
@@ -899,140 +924,255 @@ export default function StoreAndDonatePage() {
         </div>
       )}
 
-      {/* Modal: Confirm Payment & Top-Up Wallet (Debt cleared first) */}
-      {showTopUpModal && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-stone-900/60 backdrop-blur-sm animate-in fade-in duration-150">
-          <div className="relative w-full max-w-md bg-white rounded-3xl p-6 sm:p-7 shadow-2xl border border-stone-200 space-y-4">
-            <div className="flex items-center justify-between pb-3 border-b border-stone-100">
-              <div className="flex items-center gap-2.5">
-                <div className="p-2 rounded-xl bg-emerald-100 text-emerald-800">
-                  <Wallet className="w-5 h-5" />
-                </div>
-                <div>
-                  <h3 className="font-fredoka text-lg font-bold text-stone-900">
-                    Confirm Wallet Payment
-                  </h3>
-                  <p className="text-xs text-stone-500">
-                    Applied securely via Neon One Store Donation form
-                  </p>
-                </div>
-              </div>
-              <button
-                type="button"
-                onClick={() => setShowTopUpModal(false)}
-                className="p-1.5 rounded-xl text-stone-400 hover:text-stone-700 hover:bg-stone-100 transition-colors"
-              >
-                <X className="w-4 h-4" />
-              </button>
-            </div>
+      {/* Modal: 2-Step Pay Tab & Top-Up Wallet (Step 1: Open Donation Form -> Step 2: Confirm Completed Payment) */}
+      {showTopUpModal && (() => {
+        const parsedCustomAmount = parseFloat(topUpInput);
+        const isValidCustomAmount = !isNaN(parsedCustomAmount) && parsedCustomAmount > 0;
+        const customPurpose: 'tab_settle' | 'top_up' =
+          isTab && isValidCustomAmount && Math.abs(parsedCustomAmount - tabDebt) < 0.005
+            ? 'tab_settle'
+            : 'top_up';
 
-            {/* Current State Summary */}
-            <div className="p-3.5 rounded-2xl bg-stone-50 border border-stone-200 text-xs space-y-1.5">
-              <div className="flex items-center justify-between">
-                <span className="text-stone-500">Current Balance:</span>
-                <span className={`font-mono font-bold ${balance < 0 ? 'text-amber-800' : 'text-emerald-700'}`}>
-                  {balance < 0 ? `-$${tabDebt.toFixed(2)} (Tab Owed)` : `$${balance.toFixed(2)} (Available)`}
-                </span>
-              </div>
-              {isTab && (
-                <div className="flex items-center justify-between pt-1 border-t border-stone-200/60 text-amber-900">
-                  <span className="font-semibold">Tab to Cancel First:</span>
-                  <span className="font-mono font-bold">-${tabDebt.toFixed(2)}</span>
-                </div>
-              )}
-            </div>
-
-            {/* Preset Options */}
-            <div className="space-y-2">
-              <label className="text-xs font-bold text-stone-700 block">
-                Choose Payment / Top-Up Amount:
-              </label>
-
-              {isTab && (
-                <button
-                  type="button"
-                  disabled={isApplyingTopUp}
-                  onClick={() => handleApplyTopUp(tabDebt)}
-                  className="w-full p-3 rounded-2xl border-2 border-amber-400 bg-amber-50/60 hover:bg-amber-100/60 text-left transition-colors flex items-center justify-between cursor-pointer"
-                >
+        return (
+          <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-stone-900/60 backdrop-blur-sm animate-in fade-in duration-150">
+            <div className="relative w-full max-w-md bg-white rounded-3xl p-6 sm:p-7 shadow-2xl border border-stone-200 space-y-4">
+              <div className="flex items-center justify-between pb-3 border-b border-stone-100">
+                <div className="flex items-center gap-2.5">
+                  <div className="p-2 rounded-xl bg-emerald-100 text-emerald-800">
+                    <Wallet className="w-5 h-5" />
+                  </div>
                   <div>
-                    <div className="font-bold text-xs text-amber-950">
-                      Settle Exact Tab (${tabDebt.toFixed(2)})
-                    </div>
-                    <div className="text-[11px] text-amber-800">
-                      Cancels out your current tab. New balance: $0.00
-                    </div>
+                    <h3 className="font-fredoka text-lg font-bold text-stone-900">
+                      {pendingPayment ? 'Confirm Completed Payment' : 'Pay Tab & Top Up Wallet'}
+                    </h3>
+                    <p className="text-xs text-stone-500">
+                      {pendingPayment
+                        ? 'Step 2 of 2: Complete checkout on the form, then confirm below'
+                        : 'Step 1 of 2: Choose an amount to open the donation form first'}
+                    </p>
                   </div>
-                  <span className="font-mono font-bold text-sm text-amber-900">
-                    ${tabDebt.toFixed(2)}
-                  </span>
-                </button>
-              )}
-
-              <button
-                type="button"
-                disabled={isApplyingTopUp}
-                onClick={() => handleApplyTopUp(25)}
-                className="w-full p-3 rounded-2xl border-2 border-emerald-500 bg-emerald-50/60 hover:bg-emerald-100/60 text-left transition-colors flex items-center justify-between cursor-pointer"
-              >
-                <div>
-                  <div className="font-bold text-xs text-emerald-950">
-                    Standard $25.00 Top-Up
-                  </div>
-                  <div className="text-[11px] text-emerald-800">
-                    {isTab
-                      ? `Clears $${tabDebt.toFixed(2)} tab debt • $${Math.max(0, 25 - tabDebt).toFixed(2)} available`
-                      : `Adds $25.00 prepaid credits to your wallet`}
-                  </div>
-                </div>
-                <span className="font-mono font-bold text-sm text-emerald-900">
-                  $25.00
-                </span>
-              </button>
-            </div>
-
-            {/* Custom Amount Option */}
-            <div className="pt-2 border-t border-stone-100 space-y-2">
-              <label className="text-[11px] font-bold text-stone-500 uppercase tracking-wider block">
-                Or Custom Top-Up Amount ($)
-              </label>
-              <div className="flex items-center gap-2">
-                <div className="relative flex-1">
-                  <span className="absolute left-3 top-2.5 text-stone-400 font-bold">$</span>
-                  <input
-                    type="number"
-                    min="1"
-                    step="0.01"
-                    value={topUpInput}
-                    onChange={(e) => setTopUpInput(e.target.value)}
-                    placeholder="e.g. 50.00"
-                    className="w-full pl-7 pr-3 py-2 rounded-xl border border-stone-200 bg-stone-50 font-mono text-xs focus:bg-white focus:outline-none focus:border-emerald-500"
-                  />
                 </div>
                 <button
                   type="button"
-                  disabled={isApplyingTopUp || !topUpInput || parseFloat(topUpInput) <= 0}
-                  onClick={() => {
-                    const parsed = parseFloat(topUpInput);
-                    if (!isNaN(parsed) && parsed > 0) handleApplyTopUp(parsed);
-                  }}
-                  className="px-4 py-2 rounded-xl bg-stone-900 hover:bg-stone-800 text-white font-bold text-xs transition-colors cursor-pointer disabled:opacity-50"
+                  onClick={closePaymentModal}
+                  disabled={isApplyingTopUp}
+                  className="p-1.5 rounded-xl text-stone-400 hover:text-stone-700 hover:bg-stone-100 transition-colors disabled:opacity-50"
                 >
-                  {isApplyingTopUp ? 'Applying...' : 'Apply Top-Up'}
+                  <X className="w-4 h-4" />
                 </button>
               </div>
-              {parseFloat(topUpInput) > 0 && isTab && (
-                <p className="text-[11px] text-stone-500">
-                  Preview: Cancels <strong>${Math.min(tabDebt, parseFloat(topUpInput)).toFixed(2)}</strong> tab debt first. New balance:{' '}
-                  <strong className="text-emerald-700">
-                    ${(balance + parseFloat(topUpInput)).toFixed(2)}
-                  </strong>
-                </p>
+
+              {!pendingPayment ? (
+                <>
+                  {/* Current State Summary */}
+                  <div className="p-3.5 rounded-2xl bg-stone-50 border border-stone-200 text-xs space-y-1.5">
+                    <div className="flex items-center justify-between">
+                      <span className="text-stone-500">Current Balance:</span>
+                      <span className={`font-mono font-bold ${balance < 0 ? 'text-amber-800' : 'text-emerald-700'}`}>
+                        {balance < 0 ? `-$${tabDebt.toFixed(2)} (Tab Owed)` : `$${balance.toFixed(2)} (Available)`}
+                      </span>
+                    </div>
+                    {isTab && (
+                      <div className="flex items-center justify-between pt-1 border-t border-stone-200/60 text-amber-900">
+                        <span className="font-semibold">Tab to Cancel First:</span>
+                        <span className="font-mono font-bold">-${tabDebt.toFixed(2)}</span>
+                      </div>
+                    )}
+                  </div>
+
+                  {/* Step 1 Preset Options: ALWAYS open the donation form first before clearing the tab */}
+                  <div className="space-y-2">
+                    <label className="text-xs font-bold text-stone-700 block">
+                      Select an amount to open the secure donation form:
+                    </label>
+
+                    {isTab && (
+                      <a
+                        href={getNeonDonationUrl('tab_settle', tabDebt, member?.accountId)}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        onClick={() => handleStartDonationFlow('tab_settle', tabDebt)}
+                        className="w-full p-3 rounded-2xl border-2 border-amber-400 bg-amber-50/60 hover:bg-amber-100/60 text-left transition-colors flex items-center justify-between cursor-pointer"
+                      >
+                        <div>
+                          <div className="font-bold text-xs text-amber-950 flex items-center gap-1.5">
+                            <span>Pay / Settle Exact Tab (${tabDebt.toFixed(2)})</span>
+                            <ExternalLink className="w-3.5 h-3.5 text-amber-700" />
+                          </div>
+                          <div className="text-[11px] text-amber-800">
+                            Opens donation form first • Clears tab to $0.00 after you confirm
+                          </div>
+                        </div>
+                        <span className="font-mono font-bold text-sm text-amber-900 shrink-0 ml-2">
+                          ${tabDebt.toFixed(2)}
+                        </span>
+                      </a>
+                    )}
+
+                    <a
+                      href={getNeonDonationUrl('top_up', 25, member?.accountId)}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      onClick={() => handleStartDonationFlow('top_up', 25)}
+                      className="w-full p-3 rounded-2xl border-2 border-emerald-500 bg-emerald-50/60 hover:bg-emerald-100/60 text-left transition-colors flex items-center justify-between cursor-pointer"
+                    >
+                      <div>
+                        <div className="font-bold text-xs text-emerald-950 flex items-center gap-1.5">
+                          <span>Standard $25.00 Top-Up</span>
+                          <ExternalLink className="w-3.5 h-3.5 text-emerald-700" />
+                        </div>
+                        <div className="text-[11px] text-emerald-800">
+                          {isTab
+                            ? `Opens donation form • Clears $${tabDebt.toFixed(2)} tab + $${Math.max(0, 25 - tabDebt).toFixed(2)} credit`
+                            : `Opens donation form • Adds $25.00 prepaid credit after you confirm`}
+                        </div>
+                      </div>
+                      <span className="font-mono font-bold text-sm text-emerald-900 shrink-0 ml-2">
+                        $25.00
+                      </span>
+                    </a>
+                  </div>
+
+                  {/* Custom Amount Option */}
+                  <div className="pt-2 border-t border-stone-100 space-y-2">
+                    <label className="text-[11px] font-bold text-stone-500 uppercase tracking-wider block">
+                      Or Custom Payment Amount ($)
+                    </label>
+                    <div className="flex items-center gap-2">
+                      <div className="relative flex-1">
+                        <span className="absolute left-3 top-2.5 text-stone-400 font-bold">$</span>
+                        <input
+                          type="number"
+                          min="0.01"
+                          step="0.01"
+                          value={topUpInput}
+                          onChange={(e) => setTopUpInput(e.target.value)}
+                          placeholder="e.g. 50.00"
+                          className="w-full pl-7 pr-3 py-2 rounded-xl border border-stone-200 bg-stone-50 font-mono text-xs focus:bg-white focus:outline-none focus:border-emerald-500"
+                        />
+                      </div>
+                      {isValidCustomAmount ? (
+                        <a
+                          href={getNeonDonationUrl(customPurpose, parsedCustomAmount, member?.accountId)}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          onClick={() => handleStartDonationFlow(customPurpose, parsedCustomAmount)}
+                          className="px-4 py-2 rounded-xl bg-stone-900 hover:bg-stone-800 text-white font-bold text-xs transition-colors cursor-pointer flex items-center gap-1.5 shrink-0"
+                        >
+                          <span>Open Form</span>
+                          <ExternalLink className="w-3.5 h-3.5" />
+                        </a>
+                      ) : (
+                        <button
+                          type="button"
+                          disabled
+                          className="px-4 py-2 rounded-xl bg-stone-900 text-white font-bold text-xs opacity-50 flex items-center gap-1.5 shrink-0"
+                        >
+                          <span>Open Form</span>
+                          <ExternalLink className="w-3.5 h-3.5" />
+                        </button>
+                      )}
+                    </div>
+                    {isValidCustomAmount && isTab && (
+                      <p className="text-[11px] text-stone-500">
+                        Preview: Cancels <strong>${Math.min(tabDebt, parsedCustomAmount).toFixed(2)}</strong> tab debt first. New balance after confirmation:{' '}
+                        <strong className="text-emerald-700">
+                          ${(balance + parsedCustomAmount).toFixed(2)}
+                        </strong>
+                      </p>
+                    )}
+                  </div>
+                </>
+              ) : (
+                <>
+                  {/* Step 2: Donation form has opened; wait for explicit confirmation before updating balance */}
+                  <div className="p-4 rounded-2xl bg-amber-50 border border-amber-200 text-amber-950 text-xs space-y-2.5">
+                    <div className="flex items-start gap-2">
+                      <ExternalLink className="w-4 h-4 text-amber-700 shrink-0 mt-0.5" />
+                      <div className="space-y-1">
+                        <p className="font-bold">
+                          Finish paying ${pendingPayment.amount.toFixed(2)} on the donation form first
+                        </p>
+                        <p className="text-[11px] text-amber-900/90 leading-relaxed">
+                          The secure donation form opened in a new tab. Your tab has <strong>not</strong> been cleared yet. Once your payment goes through, come back here and click confirm below.
+                        </p>
+                      </div>
+                    </div>
+                    <a
+                      href={pendingPayment.donationUrl}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-white hover:bg-amber-100/70 border border-amber-300 text-amber-900 font-bold text-[11px] transition-colors"
+                    >
+                      <span>Re-open Donation Form (${pendingPayment.amount.toFixed(2)})</span>
+                      <ExternalLink className="w-3 h-3" />
+                    </a>
+                  </div>
+
+                  {/* Balance Preview */}
+                  <div className="p-3.5 rounded-2xl bg-stone-50 border border-stone-200 text-xs space-y-1.5">
+                    <div className="flex items-center justify-between">
+                      <span className="text-stone-500">Current Balance:</span>
+                      <span className={`font-mono font-bold ${balance < 0 ? 'text-amber-800' : 'text-emerald-700'}`}>
+                        {balance < 0 ? `-$${tabDebt.toFixed(2)}` : `$${balance.toFixed(2)}`}
+                      </span>
+                    </div>
+                    <div className="flex items-center justify-between">
+                      <span className="text-stone-500">Payment to Apply:</span>
+                      <span className="font-mono font-bold text-emerald-700">
+                        +${pendingPayment.amount.toFixed(2)}
+                      </span>
+                    </div>
+                    {isTab && (
+                      <div className="flex items-center justify-between text-amber-900">
+                        <span>Tab Debt Cleared:</span>
+                        <span className="font-mono font-bold">
+                          ${Math.min(tabDebt, pendingPayment.amount).toFixed(2)}
+                        </span>
+                      </div>
+                    )}
+                    <div className="flex items-center justify-between pt-1.5 border-t border-stone-200 font-bold">
+                      <span className="text-stone-800">Balance After Confirmation:</span>
+                      <span className={`font-mono ${(balance + pendingPayment.amount) < 0 ? 'text-amber-800' : 'text-emerald-700'}`}>
+                        {(balance + pendingPayment.amount) < 0
+                          ? `-$${Math.abs(balance + pendingPayment.amount).toFixed(2)}`
+                          : `$${(balance + pendingPayment.amount).toFixed(2)}`}
+                      </span>
+                    </div>
+                  </div>
+
+                  {/* Step 2 Actions */}
+                  <div className="flex items-center gap-2 pt-1">
+                    <button
+                      type="button"
+                      disabled={isApplyingTopUp}
+                      onClick={() => setPendingPayment(null)}
+                      className="px-4 py-2.5 rounded-xl bg-stone-100 hover:bg-stone-200 text-stone-700 font-semibold text-xs transition-colors cursor-pointer disabled:opacity-50"
+                    >
+                      Back
+                    </button>
+                    <button
+                      type="button"
+                      disabled={isApplyingTopUp}
+                      onClick={() => handleApplyTopUp(pendingPayment.amount)}
+                      className="flex-1 py-2.5 px-4 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-xs transition-colors flex items-center justify-center gap-1.5 shadow-sm cursor-pointer disabled:opacity-50"
+                    >
+                      <CheckCircle2 className="w-4 h-4" />
+                      <span>
+                        {isApplyingTopUp
+                          ? 'Updating Wallet...'
+                          : pendingPayment.purpose === 'tab_settle'
+                          ? `I Paid — Clear Tab ($${pendingPayment.amount.toFixed(2)})`
+                          : `I Paid — Apply $${pendingPayment.amount.toFixed(2)}`}
+                      </span>
+                    </button>
+                  </div>
+                </>
               )}
             </div>
           </div>
-        </div>
-      )}
+        );
+      })()}
     </div>
   );
 }

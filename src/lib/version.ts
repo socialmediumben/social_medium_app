@@ -1,4 +1,4 @@
-export const APP_VERSION = '5.15.1';
+export const APP_VERSION = '5.15.2';
 
 export interface ChangelogRelease {
   version: string;
@@ -8,6 +8,15 @@ export interface ChangelogRelease {
 }
 
 export const CHANGELOG: ChangelogRelease[] = [
+  {
+    version: '5.15.2',
+    date: '2026-12-26',
+    title: 'Fix Store "Pay Tab" Flow to Always Open Donation Form First',
+    changes: [
+      '2-Step Store Pay Tab & Top-Up Flow (/store): Fixed an issue where selecting "Settle Exact Tab" or wallet top-up options immediately cleared the tab without opening the Neon One Store Donation Form first. All Pay Tab / Top-Up buttons now open the donation form in a new tab first (Step 1) and wait for explicit confirmation (Step 2) before clearing the tab or crediting the wallet.',
+      'Authoritative Tab Balance Sync: Passed the member\'s current CRM wallet balance into topUpMemberStoreBalance() so settling a tab on a fresh browser/device always zeroes out debt accurately rather than falling back to $0 in local cache.',
+    ],
+  },
   {
     version: '5.15.1',
     date: '2026-12-14',

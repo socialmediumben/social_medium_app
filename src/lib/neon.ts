@@ -3145,11 +3145,11 @@ export function getNeonDonationUrl(
   // Configured custom URLs in Developer Studio
   const customStoreUrl =
     typeof window !== 'undefined'
-      ? localStorage.getItem('sm_neon_store_donation_form_url') || localStorage.getItem('sm_neon_donation_form_url')
+      ? (localStorage.getItem('sm_neon_store_donation_form_url') || localStorage.getItem('sm_neon_donation_form_url') || '').trim() || null
       : null;
   const customGeneralUrl =
     typeof window !== 'undefined'
-      ? localStorage.getItem('sm_neon_general_donation_form_url')
+      ? (localStorage.getItem('sm_neon_general_donation_form_url') || '').trim() || null
       : null;
 
   let base = NEON_GENERAL_DONATION_FORM_URL;
@@ -3195,7 +3195,8 @@ export function getNeonDonationUrl(
  */
 export async function topUpMemberStoreBalance(
   accountId: string,
-  topUpAmount: number
+  topUpAmount: number,
+  knownCurrentBalance?: number
 ): Promise<{
   success: boolean;
   newBalance: number;
@@ -3214,9 +3215,11 @@ export async function topUpMemberStoreBalance(
     };
   }
 
-  // Get current balance from local cache or 0
+  // Use authoritative known balance if supplied; otherwise fall back to local cache or 0
   let currentBalance = 0;
-  if (typeof window !== 'undefined') {
+  if (typeof knownCurrentBalance === 'number' && !isNaN(knownCurrentBalance)) {
+    currentBalance = knownCurrentBalance;
+  } else if (typeof window !== 'undefined') {
     const raw = localStorage.getItem(`sm_balance_${accountId}`);
     if (raw !== null) {
       const num = parseFloat(raw);
