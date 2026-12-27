@@ -1,4 +1,4 @@
-export const APP_VERSION = '5.15.2';
+export const APP_VERSION = '5.15.3';
 
 export interface ChangelogRelease {
   version: string;
@@ -8,6 +8,14 @@ export interface ChangelogRelease {
 }
 
 export const CHANGELOG: ChangelogRelease[] = [
+  {
+    version: '5.15.3',
+    date: '2026-12-26',
+    title: 'Add HTTPS OAuth Redirect Bridge for Local QuickBooks Reconciler',
+    changes: [
+      'Added a zero-secret static HTML redirect bridge at /qbo-local-redirect/ that forwards Intuit QuickBooks Online Production OAuth callbacks straight to the local Neon Pay → QBO Reconciler app on localhost:3005.',
+    ],
+  },
   {
     version: '5.15.2',
     date: '2026-12-26',

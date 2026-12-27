@@ -1,0 +1,106 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <meta name="robots" content="noindex, nofollow" />
+  <meta name="referrer" content="no-referrer" />
+  <title>Social Medium · QuickBooks Local OAuth Redirect</title>
+  <style>
+    body {
+      margin: 0;
+      min-height: 100vh;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      font-family: ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      background: #f8fafc;
+      color: #0f172a;
+      padding: 24px;
+    }
+    .card {
+      max-width: 480px;
+      width: 100%;
+      background: #ffffff;
+      border: 1px solid #e2e8f0;
+      border-radius: 16px;
+      padding: 28px;
+      box-shadow: 0 10px 25px rgba(15, 23, 42, 0.06);
+      text-align: center;
+    }
+    h1 {
+      font-size: 18px;
+      margin: 0 0 8px;
+    }
+    p {
+      font-size: 13px;
+      color: #475569;
+      line-height: 1.5;
+      margin: 0 0 18px;
+    }
+    a.btn {
+      display: inline-block;
+      padding: 10px 18px;
+      border-radius: 10px;
+      background: #059669;
+      color: #ffffff;
+      text-decoration: none;
+      font-weight: 600;
+      font-size: 13px;
+    }
+    a.btn:hover {
+      background: #047857;
+    }
+    .muted {
+      margin-top: 16px;
+      font-size: 11px;
+      color: #94a3b8;
+    }
+    code {
+      background: #f1f5f9;
+      padding: 2px 5px;
+      border-radius: 4px;
+      font-size: 12px;
+    }
+  </style>
+</head>
+<body>
+  <div class="card">
+    <h1 id="title">Returning to Local Reconciler...</h1>
+    <p id="desc">
+      Forwarding your QuickBooks Online authorization to your local app on
+      <code>http://localhost:3005</code>. No secrets are stored on this page.
+    </p>
+    <div id="action"></div>
+    <p class="muted">Social Medium Nonprofit · Local-only OAuth bridge</p>
+  </div>
+
+  <script>
+    (function () {
+      var search = window.location.search || '';
+      var params = new URLSearchParams(search);
+      var hasOAuthParams = params.has('code') || params.has('error');
+      var target = 'http://localhost:3005/api/qbo/oauth/callback' + search;
+
+      var titleEl = document.getElementById('title');
+      var descEl = document.getElementById('desc');
+      var actionEl = document.getElementById('action');
+
+      if (!hasOAuthParams) {
+        titleEl.textContent = 'QuickBooks Local OAuth Bridge Ready';
+        descEl.innerHTML =
+          'This page forwards QuickBooks Online OAuth callbacks directly to your local <code>http://localhost:3005</code> Neon Pay &rarr; QBO Reconciler app.';
+        return;
+      }
+
+      var link = document.createElement('a');
+      link.className = 'btn';
+      link.href = target;
+      link.textContent = 'Continue to localhost:3005';
+      actionEl.appendChild(link);
+
+      window.location.replace(target);
+    })();
+  </script>
+</body>
+</html>
