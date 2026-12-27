@@ -12,10 +12,19 @@ import { BetaGate } from '@/components/BetaGate';
 export function AppShell({ children }: { children: React.ReactNode }) {
   const pathname = usePathname();
   const isKioskDisplay = pathname === '/kiosk-display';
+  const isPublicInvoicePay = pathname === '/pay' || pathname?.startsWith('/pay/');
 
   if (isKioskDisplay) {
     return (
       <main className="fixed inset-0 w-screen h-screen overflow-hidden p-0 m-0 bg-black z-50">
+        {children}
+      </main>
+    );
+  }
+
+  if (isPublicInvoicePay) {
+    return (
+      <main className="min-h-screen w-full bg-[#f4f4f4] text-stone-800">
         {children}
       </main>
     );

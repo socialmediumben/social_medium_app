@@ -564,7 +564,8 @@ export async function fetchDashboardActivities(): Promise<DashboardActivity[]> {
     return (
       !subj.startsWith('store self-checkout') &&
       !subj.includes('store self-checkout') &&
-      !subj.startsWith('funnel stage change')
+      !subj.startsWith('funnel stage change') &&
+      !subj.startsWith('sm invoice')
     );
   });
   cleaned.sort((a, b) => {

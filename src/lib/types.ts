@@ -1129,5 +1129,172 @@ export interface StaffHighlightsData {
   error?: string;
 }
 
+// ==========================================
+// STAFF INVOICES & MULTI-MONTH MEMBERSHIP PAY LINKS
+// ==========================================
+
+export type InvoiceStatus = 'unpaid' | 'paid' | 'void';
+
+export type InvoiceCheckoutMode = 'neonpay' | 'hosted_fallback';
+
+export interface InvoicePaymentConfig {
+  checkoutMode: InvoiceCheckoutMode;
+  merchantId: string;
+  publicKey: string;
+  fallbackFormUrl: string;
+}
+
+export interface InvoiceMembershipTierOption {
+  key: string;
+  levelId: string;
+  levelName: string;
+  displayName: string;
+  joinTermId: string;
+  renewTermId: string;
+  defaultMonthlyPriceCents: number;
+  duration: number;
+  unit: string;
+}
+
+export interface InvoiceMemberContext {
+  accountId: string;
+  fullName: string;
+  email: string;
+  currentStatus: string;
+  activeLevelId: string | null;
+  activeLevelName: string | null;
+  activeTermEnd: string | null;
+  hasPriorMembership: boolean;
+  recommendedStartDate: string;
+  recommendedEnrollType: 'JOIN' | 'RENEW';
+}
+
+export interface StaffInvoiceRecord {
+  id: string;
+  source?: 'neon' | 'local';
+  invoiceNumber: string;
+  publicToken: string;
+  status: InvoiceStatus;
+  memberAccountId: string;
+  memberName: string;
+  memberEmail: string;
+  payerIsMember: boolean;
+  payerName: string;
+  payerEmail: string;
+  payerPhone: string;
+  membershipLevelId: string;
+  membershipLevelName: string;
+  membershipTermId: string;
+  enrollType: 'JOIN' | 'RENEW';
+  months: number;
+  unitPriceCents: number;
+  subtotalCents: number;
+  discountCents: number;
+  totalCents: number;
+  coverageStartDate: string;
+  coverageEndDate: string;
+  dueDate: string;
+  payerMemo: string;
+  staffNotes: string;
+  createdByName: string;
+  createdByAccountId: string;
+  createdAt: string;
+  updatedAt: string;
+  paidAt: string | null;
+  paidByName: string | null;
+  paidByEmail: string | null;
+  paymentMethod: string | null;
+  paymentTransactionNumber: string | null;
+  paymentLast4: string | null;
+  neonMembershipId: string | null;
+  voidedAt: string | null;
+  voidReason: string | null;
+}
+
+export interface StaffInvoicesSummary {
+  totalCount: number;
+  unpaidCount: number;
+  unpaidTotalCents: number;
+  paidCount: number;
+  paidTotalCents: number;
+  voidCount: number;
+}
+
+export interface PublicInvoiceRecord {
+  id: string;
+  invoiceNumber: string;
+  status: InvoiceStatus;
+  memberName: string;
+  payerIsMember: boolean;
+  payerName: string;
+  payerEmail: string;
+  membershipLevelName: string;
+  months: number;
+  unitPriceCents: number;
+  subtotalCents: number;
+  discountCents: number;
+  totalCents: number;
+  coverageStartDate: string;
+  coverageEndDate: string;
+  dueDate: string;
+  payerMemo: string;
+  createdAt: string;
+  paidAt: string | null;
+  paidByName: string | null;
+  paymentMethod: string | null;
+  paymentTransactionNumber: string | null;
+  paymentLast4: string | null;
+  voidedAt: string | null;
+  paymentConfig: InvoicePaymentConfig;
+}
+
+export interface CreateStaffInvoiceInput {
+  memberAccountId: string;
+  memberName: string;
+  memberEmail?: string;
+  payerIsMember: boolean;
+  payerName: string;
+  payerEmail?: string;
+  payerPhone?: string;
+  membershipLevelId: string;
+  membershipLevelName: string;
+  membershipTermId: string;
+  enrollType: 'JOIN' | 'RENEW';
+  months: number;
+  unitPriceCents: number;
+  discountCents?: number;
+  coverageStartDate: string;
+  dueDate?: string;
+  payerMemo?: string;
+  staffNotes?: string;
+  createdByName?: string;
+  createdByAccountId?: string;
+}
+
+export interface PayPublicInvoiceInput {
+  k: string;
+  token: string;
+  firstName: string;
+  lastName: string;
+  email?: string;
+  cardLast4?: string;
+  billingAddress: {
+    addressLine1: string;
+    addressLine2?: string;
+    city: string;
+    stateProvinceCode: string;
+    zipCode: string;
+  };
+}
+
+export interface ActivateStaffInvoiceInput {
+  tenderType: number;
+  paymentMethodLabel?: string;
+  referenceNumber?: string;
+  paidByName?: string;
+  staffName?: string;
+}
+
+
 
 

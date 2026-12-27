@@ -1,4 +1,4 @@
-export const APP_VERSION = '5.15.3';
+export const APP_VERSION = '5.16.0';
 
 export interface ChangelogRelease {
   version: string;
@@ -8,6 +8,16 @@ export interface ChangelogRelease {
 }
 
 export const CHANGELOG: ChangelogRelease[] = [
+  {
+    version: '5.16.0',
+    date: '2026-12-27',
+    title: 'Staff Membership Invoices & Public Payable Checkout Links',
+    changes: [
+      'New Staff Invoices Tab (/staff?tab=invoices): Create multi-month membership invoices (e.g. 4 months × $75 Full Membership = $300) addressed to a separate payer (parent, grandparent, or sponsor) while activating the active membership strictly on the member\'s Neon CRM account.',
+      'Smart Coverage Dates & Pricing Overrides: Automatically inspects the selected member\'s current Neon membership to suggest the exact next coverage start date, supports custom monthly rates or flat discounts, and generates a shareable payment link + editable pre-written message.',
+      'Public Branded Invoice & Neon Pay Checkout (/pay/?id=...): Standalone no-login invoice page with PCI-compliant Neon Pay v4.0 hosted card fields, automatic multi-month Neon CRM membership activation on payment, printable receipt view, and fallback Neon Hosted Form / 1-click staff offline settlement support.',
+    ],
+  },
   {
     version: '5.15.3',
     date: '2026-12-26',
