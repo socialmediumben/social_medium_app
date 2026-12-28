@@ -39,6 +39,7 @@ import {
   Plus,
   Trash2,
   Pencil,
+  ZoomIn,
 } from 'lucide-react';
 import { GAME_ROOM_PRESETS, INITIAL_GAME_ROOM_STATUS } from '@/lib/member-data';
 import { GameRoomPreset, GameRoomDisplayStatus, GameRoomMediaItem } from '@/lib/types';
@@ -56,6 +57,10 @@ import { GridCalibrationCard } from '@/components/game-room/GridCalibrationCard'
 import { HubspaceSettingsCard } from '@/components/game-room/HubspaceSettingsCard';
 import { PresetCreatorCard } from '@/components/game-room/PresetCreatorCard';
 import { CustomPresetModal } from '@/components/game-room/CustomPresetModal';
+import {
+  TableMapControlsCard,
+  TableMapViewportState,
+} from '@/components/game-room/TableMapControlsCard';
 
 // Server Preset Mapping (translates app preset IDs to the Mini PC server preset IDs)
 const PRESET_TO_SERVER_ID: Record<string, string> = {
@@ -169,6 +174,17 @@ export default function GameRoomPage() {
   const [availableDevices, setAvailableDevices] = useState<any[]>([]);
   const [tableGridSize, setTableGridSize] = useState<number>(22);
   const [tableGridShape, setTableGridShape] = useState<'square' | 'hex'>('square');
+  const [tableViewport, setTableViewport] = useState<TableMapViewportState>({
+    zoom: 1.0,
+    panX: 0,
+    panY: 0,
+    fit: 'cover',
+    borderEnabled: false,
+    borderSize: 12,
+  });
+  const [tableMapSrc, setTableMapSrc] = useState<string>('');
+  const [isQuickMapControlsOpen, setIsQuickMapControlsOpen] = useState<boolean>(false);
+  const lastViewportWsSentRef = useRef<number>(0);
 
   // Modal for Embedding Game Room Online Reservation Portal
   const [activeEmbedUrl, setActiveEmbedUrl] = useState<string | null>(null);
@@ -336,13 +352,112 @@ export default function GameRoomPage() {
     setTimeout(() => setTriggerNotice(null), 3500);
   };
 
+  // Sync tabletop viewport state (zoom, pan, fit, white border, map preview URL) from server payload
+  const syncTableDisplayFromServer = (
+    tableDisplay: any,
+    borderEnabledFallback?: boolean,
+    borderSizeFallback?: number
+  ) => {
+    if (!tableDisplay && borderEnabledFallback === undefined && borderSizeFallback === undefined) return;
+    if (tableDisplay?.src !== undefined) {
+      setTableMapSrc(tableDisplay.src || '');
+    }
+    setTableViewport((prev) => ({
+      zoom:
+        tableDisplay?.map_zoom !== undefined && !isNaN(Number(tableDisplay.map_zoom))
+          ? Number(tableDisplay.map_zoom)
+          : prev.zoom,
+      panX:
+        tableDisplay?.map_pan_x !== undefined && !isNaN(Number(tableDisplay.map_pan_x))
+          ? Number(tableDisplay.map_pan_x)
+          : prev.panX,
+      panY:
+        tableDisplay?.map_pan_y !== undefined && !isNaN(Number(tableDisplay.map_pan_y))
+          ? Number(tableDisplay.map_pan_y)
+          : prev.panY,
+      fit: tableDisplay?.map_fit === 'contain' ? 'contain' : tableDisplay?.map_fit === 'cover' ? 'cover' : prev.fit,
+      borderEnabled:
+        tableDisplay?.map_border_enabled !== undefined
+          ? Boolean(tableDisplay.map_border_enabled)
+          : borderEnabledFallback !== undefined
+          ? Boolean(borderEnabledFallback)
+          : prev.borderEnabled,
+      borderSize:
+        tableDisplay?.map_border_size !== undefined && !isNaN(Number(tableDisplay.map_border_size))
+          ? Number(tableDisplay.map_border_size)
+          : borderSizeFallback !== undefined
+          ? Number(borderSizeFallback)
+          : prev.borderSize,
+    }));
+  };
+
+  // Dispatch Tabletop Map Zoom, Pan, Fit & White Border updates live to the Game Room controller
+  const handleUpdateTableViewport = (
+    next: TableMapViewportState,
+    options: { persist?: boolean } = {}
+  ) => {
+    const persist = options.persist !== false;
+    setTableViewport(next);
+
+    const payload = {
+      map_zoom: next.zoom,
+      map_pan_x: next.panX,
+      map_pan_y: next.panY,
+      map_fit: next.fit,
+      map_border_enabled: next.borderEnabled,
+      map_border_size: next.borderSize,
+      persist,
+    };
+
+    const now = Date.now();
+    const shouldSendWs = persist || now - lastViewportWsSentRef.current >= 45;
+    if (shouldSendWs) {
+      lastViewportWsSentRef.current = now;
+      const ws = wsRef.current;
+      if (ws && ws.readyState === WebSocket.OPEN) {
+        ws.send(JSON.stringify({ action: 'SET_DISPLAY', screen: 'table', display: payload }));
+      }
+    }
+
+    if (persist && serverUrl && connectionStatus === 'connected') {
+      const cleanUrl = sanitizeGameRoomUrl(serverUrl);
+      fetch(`${cleanUrl}/api/display/table`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
+      }).catch((err) => console.warn('[Game Room] Failed to update table viewport:', err));
+    }
+  };
+
+  const resolvedTablePreviewUrl = useMemo(() => {
+    if (!tableMapSrc) return null;
+    if (/^(https?:|data:|blob:)/i.test(tableMapSrc)) return tableMapSrc;
+    if (tableMapSrc.startsWith('/') && connectionStatus === 'connected' && serverUrl) {
+      return `${sanitizeGameRoomUrl(serverUrl)}${tableMapSrc}`;
+    }
+    return null;
+  }, [tableMapSrc, connectionStatus, serverUrl]);
+
   const castTablePreset = (title: string, src: string) => {
     setActiveCustomMedia((prev) => ({ ...prev, table: undefined }));
+    setTableMapSrc(src);
+    setTableViewport((prev) => ({ ...prev, zoom: 1.0, panX: 0, panY: 0 }));
     setDisplayStatus((prev) => ({
       ...prev,
       tableProjector: { online: true, currentScene: title },
     }));
-    const payload = { type: 'map', src, title, grid_enabled: true };
+    const payload = {
+      type: 'map',
+      src,
+      title,
+      grid_enabled: true,
+      map_zoom: 1.0,
+      map_pan_x: 0,
+      map_pan_y: 0,
+      map_fit: tableViewport.fit,
+      map_border_enabled: tableViewport.borderEnabled,
+      map_border_size: tableViewport.borderSize,
+    };
     if (wsRef.current && wsRef.current.readyState === WebSocket.OPEN) {
       wsRef.current.send(JSON.stringify({ action: 'STOP_MIRROR', screen: 'table' }));
       wsRef.current.send(JSON.stringify({ action: 'SET_DISPLAY', screen: 'table', display: payload }));
@@ -370,6 +485,11 @@ export default function GameRoomPage() {
   ) => {
     setActiveCustomMedia((prev) => ({ ...prev, [screen]: mediaId || src }));
 
+    if (screen === 'table') {
+      setTableMapSrc(src);
+      setTableViewport((prev) => ({ ...prev, zoom: 1.0, panX: 0, panY: 0 }));
+    }
+
     setDisplayStatus((prev) => ({
       ...prev,
       ...(screen === 'table' ? { tableProjector: { online: true, currentScene: title } } : {}),
@@ -390,6 +510,12 @@ export default function GameRoomPage() {
         title,
         src: directSrc,
         grid_enabled: true,
+        map_zoom: 1.0,
+        map_pan_x: 0,
+        map_pan_y: 0,
+        map_fit: tableViewport.fit,
+        map_border_enabled: tableViewport.borderEnabled,
+        map_border_size: tableViewport.borderSize,
       };
     } else if (screen === 'window') {
       payload = {
@@ -491,7 +617,7 @@ export default function GameRoomPage() {
             JSON.stringify({
               action: 'HANDSHAKE',
               client_type: 'spellbook',
-              version: '1.3.8',
+              version: '1.3.9',
             })
           );
         };
@@ -501,7 +627,7 @@ export default function GameRoomPage() {
           try {
             const msg = JSON.parse(event.data);
 
-            if (msg.event === 'HANDSHAKE_ACK' || msg.event === 'STATE_UPDATE') {
+            if (msg.event === 'HANDSHAKE_ACK' || msg.event === 'STATE_UPDATE' || msg.event === 'SCENE_CHANGED') {
               const state = msg.state || msg.current_state;
               if (state) {
                 if (state.lighting?.brightness !== undefined) {
@@ -531,6 +657,11 @@ export default function GameRoomPage() {
                       currentScene: state.displays.table?.title || 'Tactical Battlemap',
                     },
                   });
+                  syncTableDisplayFromServer(
+                    state.displays.table,
+                    msg.table_border_enabled,
+                    msg.table_border_size
+                  );
                 }
               }
 
@@ -548,6 +679,30 @@ export default function GameRoomPage() {
               }
               if (msg.table_grid_shape) {
                 setTableGridShape(msg.table_grid_shape);
+              }
+            } else if (msg.event === 'DISPLAY_UPDATED') {
+              if (msg.screen === 'table' && msg.display) {
+                if (msg.display.title) {
+                  setDisplayStatus((prev) => ({
+                    ...prev,
+                    tableProjector: { online: true, currentScene: msg.display.title },
+                  }));
+                }
+                syncTableDisplayFromServer(
+                  msg.display,
+                  msg.table_border_enabled,
+                  msg.table_border_size
+                );
+              } else if (msg.screen === 'window' && msg.display?.title) {
+                setDisplayStatus((prev) => ({
+                  ...prev,
+                  windowTv: { online: true, currentScene: msg.display.title },
+                }));
+              } else if (msg.screen === 'frame' && msg.display?.title) {
+                setDisplayStatus((prev) => ({
+                  ...prev,
+                  pictureFrame: { online: true, currentScene: msg.display.title },
+                }));
               }
             } else if (msg.event === 'MIRROR_STATUS') {
               if (msg.active) {
@@ -683,6 +838,11 @@ export default function GameRoomPage() {
                 currentScene: current.displays.table?.title || 'Tactical Battlemap',
               },
             });
+            syncTableDisplayFromServer(
+              current.displays.table,
+              stateData.table_border_enabled,
+              stateData.table_border_size
+            );
           }
         }
       } else {
@@ -852,7 +1012,7 @@ export default function GameRoomPage() {
         <div>
           <div className="flex items-center gap-2 text-xs font-semibold text-[#f16622] uppercase tracking-wider mb-1">
             <span>📜</span>
-            <span>The Wizard's Grimoire • v1.3.8</span>
+            <span>The Wizard's Grimoire • v1.3.9</span>
             {isDevMode && (
               <span className="bg-amber-500/20 text-amber-300 text-[10px] px-2 py-0.5 rounded-full border border-amber-500/30 font-mono">
                 🛠️ Dev Mode Active
@@ -1154,11 +1314,30 @@ export default function GameRoomPage() {
 
           {/* Connected Displays Status Bar */}
           <div className="p-4 rounded-2xl bg-stone-900 text-stone-300 border border-stone-800 shadow-md">
-            <div className="flex items-center justify-between mb-3">
+            <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
               <div className="text-[11px] font-semibold text-stone-400 uppercase tracking-wider">
                 Physical Room Displays Status
               </div>
-              <div className="flex items-center gap-2">
+              <div className="flex items-center gap-2 flex-wrap">
+                {remoteSubTab !== 'displays' && (
+                  <button
+                    type="button"
+                    onClick={() => setIsQuickMapControlsOpen((prev) => !prev)}
+                    className={`py-1 px-2.5 rounded-lg text-xs font-semibold border transition-colors flex items-center gap-1.5 cursor-pointer ${
+                      isQuickMapControlsOpen || tableViewport.borderEnabled || tableViewport.zoom !== 1
+                        ? 'bg-emerald-600 hover:bg-emerald-700 text-white border-emerald-500'
+                        : 'bg-stone-800 hover:bg-stone-700 text-emerald-300 border-stone-700'
+                    }`}
+                    title="Zoom, pan, or toggle the white table border on the overhead map"
+                  >
+                    <ZoomIn className="w-3.5 h-3.5" />
+                    <span>
+                      Map Zoom &amp; Border
+                      {tableViewport.borderEnabled ? ' (Border ON)' : tableViewport.zoom !== 1 ? ` (${Math.round(tableViewport.zoom * 100)}%)` : ''}
+                    </span>
+                    {isQuickMapControlsOpen ? <ChevronUp className="w-3 h-3" /> : <ChevronDown className="w-3 h-3" />}
+                  </button>
+                )}
                 <button
                   type="button"
                   onClick={() => setIsMirrorModalOpen(true)}
@@ -1238,6 +1417,20 @@ export default function GameRoomPage() {
               </div>
             </div>
           </div>
+
+          {/* Quick Tabletop Map Zoom, Pan & White Border Drawer (accessible from any sub-tab) */}
+          {isQuickMapControlsOpen && remoteSubTab !== 'displays' && (
+            <div className="animate-fade-in">
+              <TableMapControlsCard
+                viewport={tableViewport}
+                mapTitle={displayStatus.tableProjector.currentScene}
+                mapPreviewUrl={resolvedTablePreviewUrl}
+                isConnected={connectionStatus === 'connected'}
+                onUpdateViewport={handleUpdateTableViewport}
+                compact
+              />
+            </div>
+          )}
 
           {/* Remote Sub-Tabs */}
           <div className="flex items-center gap-2 border-b border-stone-200 pb-2 overflow-x-auto">
@@ -1590,6 +1783,15 @@ export default function GameRoomPage() {
                   </button>
                 </div>
               </div>
+
+              {/* Live Tabletop Map Zoom, Pan & Optional White Border Controls */}
+              <TableMapControlsCard
+                viewport={tableViewport}
+                mapTitle={displayStatus.tableProjector.currentScene}
+                mapPreviewUrl={resolvedTablePreviewUrl}
+                isConnected={connectionStatus === 'connected'}
+                onUpdateViewport={handleUpdateTableViewport}
+              />
 
               {/* 3 Physical Screens Grid */}
               <div className="grid grid-cols-1 lg:grid-cols-3 gap-5">
@@ -2582,6 +2784,14 @@ export default function GameRoomPage() {
           }
           setTriggerNotice(`Arcane Preset "${savedPreset.name}" ${editingPreset ? 'updated' : 'saved'}!`);
           setTimeout(() => setTriggerNotice(null), 3500);
+        }}
+        onMediaUploaded={(newItems) => {
+          if (!newItems || newItems.length === 0) return;
+          setCustomMediaList((prev) => {
+            const existingKeys = new Set(prev.map((m) => m.id || m.fileId || m.url));
+            const uniqueNew = newItems.filter((item) => !existingKeys.has(item.id || item.fileId || item.url));
+            return [...uniqueNew, ...prev];
+          });
         }}
         mediaItems={customMediaList}
         cardId={activeCardId}

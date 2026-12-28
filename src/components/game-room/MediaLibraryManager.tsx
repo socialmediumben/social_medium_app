@@ -27,6 +27,7 @@ import {
   deleteGameRoomMedia,
   normalizeNfcTapCard,
 } from '@/lib/neon';
+import { optimizeGameRoomMediaFile } from '@/lib/gameroom-media';
 
 interface MediaLibraryManagerProps {
   serverUrl: string;
@@ -155,60 +156,6 @@ export function MediaLibraryManager({
     }
   };
 
-  const optimizeImage = (file: File): Promise<{ dataUrl: string; mimeType: string }> => {
-    return new Promise((resolve, reject) => {
-      if (file.type.startsWith('video/')) {
-        const reader = new FileReader();
-        reader.onload = () => resolve({ dataUrl: reader.result as string, mimeType: file.type || 'video/mp4' });
-        reader.onerror = reject;
-        reader.readAsDataURL(file);
-        return;
-      }
-
-      const img = new Image();
-      const url = URL.createObjectURL(file);
-      img.onload = () => {
-        URL.revokeObjectURL(url);
-        let { width, height } = img;
-        const maxDimension = 2560; // Crisp 2K+ resolution for overhead projectors & 4K screens
-
-        if (width > maxDimension || height > maxDimension) {
-          if (width > height) {
-            height = Math.round((height * maxDimension) / width);
-            width = maxDimension;
-          } else {
-            width = Math.round((width * maxDimension) / height);
-            height = maxDimension;
-          }
-        }
-
-        const canvas = document.createElement('canvas');
-        canvas.width = width;
-        canvas.height = height;
-        const ctx = canvas.getContext('2d');
-        if (!ctx) {
-          const reader = new FileReader();
-          reader.onload = () => resolve({ dataUrl: reader.result as string, mimeType: file.type || 'image/jpeg' });
-          reader.onerror = reject;
-          reader.readAsDataURL(file);
-          return;
-        }
-
-        ctx.drawImage(img, 0, 0, width, height);
-        const dataUrl = canvas.toDataURL('image/jpeg', 0.88);
-        resolve({ dataUrl, mimeType: 'image/jpeg' });
-      };
-      img.onerror = () => {
-        URL.revokeObjectURL(url);
-        const reader = new FileReader();
-        reader.onload = () => resolve({ dataUrl: reader.result as string, mimeType: file.type || 'image/jpeg' });
-        reader.onerror = reject;
-        reader.readAsDataURL(file);
-      };
-      img.src = url;
-    });
-  };
-
   const handleUploadSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!uploadFile) {
@@ -220,7 +167,7 @@ export function MediaLibraryManager({
     setUploadError(null);
 
     try {
-      const { dataUrl, mimeType } = await optimizeImage(uploadFile);
+      const { dataUrl, mimeType } = await optimizeGameRoomMediaFile(uploadFile);
       const effectiveCardId = cleanUserCard || customCardId.trim() || 'guest';
       const effectiveName = userName || customUploaderName.trim() || (cleanUserCard ? 'Member' : 'Guest');
 

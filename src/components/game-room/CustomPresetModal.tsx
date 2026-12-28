@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useState, useEffect, useMemo } from 'react';
+import React, { useState, useEffect, useMemo, useRef } from 'react';
 import {
   Sparkles,
   Sliders,
@@ -13,18 +13,38 @@ import {
   Check,
   AlertCircle,
   Pencil,
+  Upload,
+  Film,
+  Loader2,
+  Trash2,
 } from 'lucide-react';
 import { GameRoomPreset, GameRoomMediaItem } from '@/lib/types';
-import { saveGameRoomPreset } from '@/lib/neon';
+import { saveGameRoomPreset, uploadGameRoomMedia, normalizeNfcTapCard } from '@/lib/neon';
+import {
+  optimizeGameRoomMediaFile,
+  formatFileSize,
+  cleanMediaTitleFromFilename,
+} from '@/lib/gameroom-media';
 
 export interface CustomPresetModalProps {
   isOpen: boolean;
   onClose: () => void;
   onPresetSaved: (preset: GameRoomPreset) => void;
+  onMediaUploaded?: (items: GameRoomMediaItem[]) => void;
   mediaItems?: GameRoomMediaItem[];
   cardId?: string | null;
   userName?: string | null;
   presetToEdit?: GameRoomPreset | null;
+}
+
+type ScreenSlot = 'table' | 'window' | 'frame';
+
+interface StagedUpload {
+  file: File;
+  previewUrl: string | null;
+  isVideo: boolean;
+  title: string;
+  error?: string | null;
 }
 
 const QUICK_COLORS = [
@@ -70,43 +90,110 @@ export const STANDARD_FRAME_PORTRAITS = [
   { title: 'Shadows / Unseen Stalker', url: '', icon: '🗡️' },
 ];
 
-export function CustomPresetModal({
-  isOpen,
+const SCREEN_SUFFIX: Record<ScreenSlot, string> = {
+  table: 'Map',
+  window: 'Window',
+  frame: 'Frame',
+};
+
+interface InitialMediaSelection {
+  selectKey: string;
+  title: string;
+  url: string;
+}
+
+function resolveInitialScreenSelection(
+  slot: ScreenSlot,
+  presetToEdit: GameRoomPreset | null,
+  mediaItems: GameRoomMediaItem[],
+  slotMediaItems: GameRoomMediaItem[]
+): InitialMediaSelection {
+  const builtins =
+    slot === 'table'
+      ? STANDARD_TABLE_MAPS
+      : slot === 'window'
+      ? STANDARD_WINDOW_SCENES
+      : STANDARD_FRAME_PORTRAITS;
+  const fallback = builtins[0];
+
+  if (presetToEdit) {
+    const rawTitle =
+      slot === 'table'
+        ? presetToEdit.tableMedia || ''
+        : slot === 'window'
+        ? presetToEdit.windowMedia || ''
+        : presetToEdit.frameMedia || '';
+    const rawUrl =
+      slot === 'table'
+        ? presetToEdit.tableMediaUrl || ''
+        : slot === 'window'
+        ? presetToEdit.windowMediaUrl || ''
+        : presetToEdit.frameMediaUrl || '';
+
+    const matchedMedia = mediaItems.find(
+      (m) => (rawUrl && m.url === rawUrl) || (rawTitle && m.title === rawTitle)
+    );
+    if (matchedMedia) {
+      return {
+        selectKey: `custom:${matchedMedia.id || matchedMedia.fileId}`,
+        title: matchedMedia.title,
+        url: matchedMedia.url,
+      };
+    }
+
+    const matchedBuiltin = builtins.find((b) => b.title === rawTitle);
+    if (matchedBuiltin) {
+      return {
+        selectKey: `builtin:${matchedBuiltin.title}`,
+        title: matchedBuiltin.title,
+        url: matchedBuiltin.url || '',
+      };
+    }
+
+    if (rawTitle || rawUrl) {
+      return {
+        selectKey: 'manual',
+        title: rawTitle,
+        url: rawUrl,
+      };
+    }
+  } else if (slotMediaItems.length > 0) {
+    const first = slotMediaItems[0];
+    return {
+      selectKey: `custom:${first.id || first.fileId}`,
+      title: first.title,
+      url: first.url,
+    };
+  }
+
+  return {
+    selectKey: `builtin:${fallback.title}`,
+    title: fallback.title,
+    url: fallback.url || '',
+  };
+}
+
+function buildCustomPresetId(presetName: string): string {
+  const slug = presetName.trim().toLowerCase().replace(/[^a-z0-9]/g, '_');
+  return `custom_${Date.now()}_${slug}`;
+}
+
+export function CustomPresetModal(props: CustomPresetModalProps) {
+  if (!props.isOpen) return null;
+  const modalKey = props.presetToEdit?.id ? `edit:${props.presetToEdit.id}` : 'create';
+  return <CustomPresetModalInner key={modalKey} {...props} />;
+}
+
+function CustomPresetModalInner({
   onClose,
   onPresetSaved,
+  onMediaUploaded,
   mediaItems = [],
   cardId,
   userName,
   presetToEdit = null,
 }: CustomPresetModalProps) {
   const isEditing = Boolean(presetToEdit && presetToEdit.id);
-
-  // Form State
-  const [name, setName] = useState('');
-  const [tag, setTag] = useState('Combat');
-  const [description, setDescription] = useState('');
-  const [lightingHex, setLightingHex] = useState('#f59e0b');
-  const [lightingName, setLightingName] = useState('Warm Amber (Candlelight)');
-  const [brightness, setBrightness] = useState(85);
-
-  // Displays State
-  const [tableSelectKey, setTableSelectKey] = useState<string>('builtin:The Arcane Library Map');
-  const [customTableTitle, setCustomTableTitle] = useState('The Arcane Library Map');
-  const [customTableUrl, setCustomTableUrl] = useState('/static/media/tables/library.svg');
-
-  const [windowSelectKey, setWindowSelectKey] = useState<string>('builtin:Rain on Castle Glass');
-  const [customWindowTitle, setCustomWindowTitle] = useState('Rain on Castle Glass');
-  const [customWindowUrl, setCustomWindowUrl] = useState('');
-
-  const [frameSelectKey, setFrameSelectKey] = useState<string>('builtin:Archmage Ignis (Wise Wizard)');
-  const [customFrameTitle, setCustomFrameTitle] = useState('Archmage Ignis (Wise Wizard)');
-  const [customFrameUrl, setCustomFrameUrl] = useState('/static/media/frames/archmage.svg');
-
-  // Privacy State
-  const [visibility, setVisibility] = useState<'public' | 'private'>('public');
-
-  const [isSubmitting, setIsSubmitting] = useState(false);
-  const [error, setError] = useState<string | null>(null);
 
   // Group mediaItems into categories
   const customTableMaps = useMemo(() => {
@@ -123,159 +210,166 @@ export function CustomPresetModal({
 
   const otherMediaItems = useMemo(() => {
     return mediaItems.filter((m) => {
-      const isKnown = (
-        (m.type === 'map' || m.targetScreen === 'table') ||
-        (m.type === 'video' || m.targetScreen === 'window') ||
-        (m.type === 'portrait' || m.type === 'image' || m.targetScreen === 'frame')
-      );
+      const isKnown =
+        m.type === 'map' ||
+        m.targetScreen === 'table' ||
+        m.type === 'video' ||
+        m.targetScreen === 'window' ||
+        m.type === 'portrait' ||
+        m.type === 'image' ||
+        m.targetScreen === 'frame';
       return !isKnown;
     });
   }, [mediaItems]);
 
-  // Synchronize form when opening or when presetToEdit changes
+  // Form State (initialized cleanly on mount; mediaItems refreshes never reset user input)
+  const [name, setName] = useState(() => presetToEdit?.name || '');
+  const [tag, setTag] = useState(() => presetToEdit?.tag || 'Combat');
+  const [description, setDescription] = useState(() => presetToEdit?.description || '');
+  const [lightingHex, setLightingHex] = useState(() => presetToEdit?.lightingHex || '#f59e0b');
+  const [lightingName, setLightingName] = useState(() => presetToEdit?.lightingName || 'Warm Amber (Candlelight)');
+  const [brightness, setBrightness] = useState(() => presetToEdit?.brightness ?? 85);
+
+  // Displays State
+  const initialTable = resolveInitialScreenSelection('table', presetToEdit, mediaItems, customTableMaps);
+  const initialWindow = resolveInitialScreenSelection('window', presetToEdit, mediaItems, customWindowScenes);
+  const initialFrame = resolveInitialScreenSelection('frame', presetToEdit, mediaItems, customFramePortraits);
+
+  const [tableSelectKey, setTableSelectKey] = useState<string>(() => initialTable.selectKey);
+  const [customTableTitle, setCustomTableTitle] = useState(() => initialTable.title);
+  const [customTableUrl, setCustomTableUrl] = useState(() => initialTable.url);
+
+  const [windowSelectKey, setWindowSelectKey] = useState<string>(() => initialWindow.selectKey);
+  const [customWindowTitle, setCustomWindowTitle] = useState(() => initialWindow.title);
+  const [customWindowUrl, setCustomWindowUrl] = useState(() => initialWindow.url);
+
+  const [frameSelectKey, setFrameSelectKey] = useState<string>(() => initialFrame.selectKey);
+  const [customFrameTitle, setCustomFrameTitle] = useState(() => initialFrame.title);
+  const [customFrameUrl, setCustomFrameUrl] = useState(() => initialFrame.url);
+
+  // Inline Staged Art Uploads per Screen
+  const [stagedUploads, setStagedUploads] = useState<Partial<Record<ScreenSlot, StagedUpload>>>({});
+  const [dragOverSlot, setDragOverSlot] = useState<ScreenSlot | null>(null);
+  const tableFileInputRef = useRef<HTMLInputElement | null>(null);
+  const windowFileInputRef = useRef<HTMLInputElement | null>(null);
+  const frameFileInputRef = useRef<HTMLInputElement | null>(null);
+
+  // Privacy State
+  const [visibility, setVisibility] = useState<'public' | 'private'>(() => presetToEdit?.visibility || 'public');
+
+  const [isSubmitting, setIsSubmitting] = useState(false);
+  const [submitStatus, setSubmitStatus] = useState<string>('');
+  const [error, setError] = useState<string | null>(null);
+
+  const stagedUrlsRef = useRef<string[]>([]);
+
+  // Cleanup object URLs on unmount
   useEffect(() => {
-    if (!isOpen) return;
+    return () => {
+      stagedUrlsRef.current.forEach((u) => {
+        try {
+          URL.revokeObjectURL(u);
+        } catch {
+          // ignore
+        }
+      });
+      stagedUrlsRef.current = [];
+    };
+  }, []);
 
-    if (presetToEdit) {
-      setName(presetToEdit.name || '');
-      setTag(presetToEdit.tag || 'Combat');
-      setDescription(presetToEdit.description || '');
-      setLightingHex(presetToEdit.lightingHex || '#f59e0b');
-      setLightingName(presetToEdit.lightingName || 'Warm Amber');
-      setBrightness(presetToEdit.brightness ?? 85);
-      setVisibility(presetToEdit.visibility || 'public');
-
-      // 1. Resolve Table Media
-      const tableTitle = presetToEdit.tableMedia || '';
-      const tableUrl = presetToEdit.tableMediaUrl || '';
-      const matchedTableMedia = mediaItems.find(
-        (m) => (tableUrl && m.url === tableUrl) || (tableTitle && m.title === tableTitle)
-      );
-      const matchedBuiltinTable = STANDARD_TABLE_MAPS.find((b) => b.title === tableTitle);
-
-      if (matchedTableMedia) {
-        const key = `custom:${matchedTableMedia.id || matchedTableMedia.fileId}`;
-        setTableSelectKey(key);
-        setCustomTableTitle(matchedTableMedia.title);
-        setCustomTableUrl(matchedTableMedia.url);
-      } else if (matchedBuiltinTable) {
-        setTableSelectKey(`builtin:${matchedBuiltinTable.title}`);
-        setCustomTableTitle(matchedBuiltinTable.title);
-        setCustomTableUrl(matchedBuiltinTable.url || '');
-      } else if (tableTitle || tableUrl) {
-        setTableSelectKey('manual');
-        setCustomTableTitle(tableTitle);
-        setCustomTableUrl(tableUrl);
-      } else {
-        setTableSelectKey('builtin:The Arcane Library Map');
-        setCustomTableTitle('The Arcane Library Map');
-        setCustomTableUrl('/static/media/tables/library.svg');
-      }
-
-      // 2. Resolve Window Media
-      const windowTitle = presetToEdit.windowMedia || '';
-      const windowUrl = presetToEdit.windowMediaUrl || '';
-      const matchedWindowMedia = mediaItems.find(
-        (m) => (windowUrl && m.url === windowUrl) || (windowTitle && m.title === windowTitle)
-      );
-      const matchedBuiltinWindow = STANDARD_WINDOW_SCENES.find((b) => b.title === windowTitle);
-
-      if (matchedWindowMedia) {
-        const key = `custom:${matchedWindowMedia.id || matchedWindowMedia.fileId}`;
-        setWindowSelectKey(key);
-        setCustomWindowTitle(matchedWindowMedia.title);
-        setCustomWindowUrl(matchedWindowMedia.url);
-      } else if (matchedBuiltinWindow) {
-        setWindowSelectKey(`builtin:${matchedBuiltinWindow.title}`);
-        setCustomWindowTitle(matchedBuiltinWindow.title);
-        setCustomWindowUrl(matchedBuiltinWindow.url || '');
-      } else if (windowTitle || windowUrl) {
-        setWindowSelectKey('manual');
-        setCustomWindowTitle(windowTitle);
-        setCustomWindowUrl(windowUrl);
-      } else {
-        setWindowSelectKey('builtin:Rain on Castle Glass');
-        setCustomWindowTitle('Rain on Castle Glass');
-        setCustomWindowUrl('');
-      }
-
-      // 3. Resolve Frame Media
-      const frameTitle = presetToEdit.frameMedia || '';
-      const frameUrl = presetToEdit.frameMediaUrl || '';
-      const matchedFrameMedia = mediaItems.find(
-        (m) => (frameUrl && m.url === frameUrl) || (frameTitle && m.title === frameTitle)
-      );
-      const matchedBuiltinFrame = STANDARD_FRAME_PORTRAITS.find((b) => b.title === frameTitle);
-
-      if (matchedFrameMedia) {
-        const key = `custom:${matchedFrameMedia.id || matchedFrameMedia.fileId}`;
-        setFrameSelectKey(key);
-        setCustomFrameTitle(matchedFrameMedia.title);
-        setCustomFrameUrl(matchedFrameMedia.url);
-      } else if (matchedBuiltinFrame) {
-        setFrameSelectKey(`builtin:${matchedBuiltinFrame.title}`);
-        setCustomFrameTitle(matchedBuiltinFrame.title);
-        setCustomFrameUrl(matchedBuiltinFrame.url || '');
-      } else if (frameTitle || frameUrl) {
-        setFrameSelectKey('manual');
-        setCustomFrameTitle(frameTitle);
-        setCustomFrameUrl(frameUrl);
-      } else {
-        setFrameSelectKey('builtin:Archmage Ignis (Wise Wizard)');
-        setCustomFrameTitle('Archmage Ignis (Wise Wizard)');
-        setCustomFrameUrl('/static/media/frames/archmage.svg');
-      }
-    } else {
-      // Create Mode Initial Values
-      setName('');
-      setTag('Combat');
-      setDescription('');
-      setLightingHex('#f59e0b');
-      setLightingName('Warm Amber (Candlelight)');
-      setBrightness(85);
-      setVisibility('public');
-
-      // Default Table Selection
-      if (customTableMaps.length > 0) {
-        const first = customTableMaps[0];
-        setTableSelectKey(`custom:${first.id || first.fileId}`);
-        setCustomTableTitle(first.title);
-        setCustomTableUrl(first.url);
-      } else {
-        setTableSelectKey('builtin:The Arcane Library Map');
-        setCustomTableTitle('The Arcane Library Map');
-        setCustomTableUrl('/static/media/tables/library.svg');
-      }
-
-      // Default Window Selection
-      if (customWindowScenes.length > 0) {
-        const first = customWindowScenes[0];
-        setWindowSelectKey(`custom:${first.id || first.fileId}`);
-        setCustomWindowTitle(first.title);
-        setCustomWindowUrl(first.url);
-      } else {
-        setWindowSelectKey('builtin:Rain on Castle Glass');
-        setCustomWindowTitle('Rain on Castle Glass');
-        setCustomWindowUrl('');
-      }
-
-      // Default Frame Selection
-      if (customFramePortraits.length > 0) {
-        const first = customFramePortraits[0];
-        setFrameSelectKey(`custom:${first.id || first.fileId}`);
-        setCustomFrameTitle(first.title);
-        setCustomFrameUrl(first.url);
-      } else {
-        setFrameSelectKey('builtin:Archmage Ignis (Wise Wizard)');
-        setCustomFrameTitle('Archmage Ignis (Wise Wizard)');
-        setCustomFrameUrl('/static/media/frames/archmage.svg');
-      }
+  // Stage an inline art upload for a given screen slot
+  const handleStageFile = (slot: ScreenSlot, file: File | null | undefined) => {
+    if (!file) return;
+    const isVideo = file.type.startsWith('video/') || /\.(mp4|webm)$/i.test(file.name);
+    if (slot !== 'window' && isVideo) {
+      setError(`Only images (PNG, JPG, WebP) can be uploaded to the ${slot === 'table' ? 'Tabletop Map' : 'Picture Frame'}.`);
+      return;
     }
 
     setError(null);
-  }, [isOpen, presetToEdit, mediaItems, customTableMaps, customWindowScenes, customFramePortraits]);
+    const previewUrl = isVideo ? null : URL.createObjectURL(file);
+    if (previewUrl) {
+      stagedUrlsRef.current.push(previewUrl);
+    }
 
-  if (!isOpen) return null;
+    const trimmedPreset = name.trim();
+    const cleanedFilename = cleanMediaTitleFromFilename(file.name);
+    const suggestedTitle = trimmedPreset
+      ? `${trimmedPreset} ${SCREEN_SUFFIX[slot]}`
+      : cleanedFilename || `Custom ${SCREEN_SUFFIX[slot]}`;
+
+    setStagedUploads((prev) => {
+      const existing = prev[slot];
+      if (existing?.previewUrl) {
+        try {
+          URL.revokeObjectURL(existing.previewUrl);
+        } catch {
+          // ignore
+        }
+      }
+      return {
+        ...prev,
+        [slot]: {
+          file,
+          previewUrl,
+          isVideo,
+          title: suggestedTitle,
+          error: null,
+        },
+      };
+    });
+  };
+
+  const handleClearStagedFile = (slot: ScreenSlot) => {
+    setStagedUploads((prev) => {
+      const existing = prev[slot];
+      if (existing?.previewUrl) {
+        try {
+          URL.revokeObjectURL(existing.previewUrl);
+        } catch {
+          // ignore
+        }
+      }
+      const next = { ...prev };
+      delete next[slot];
+      return next;
+    });
+    const ref =
+      slot === 'table' ? tableFileInputRef : slot === 'window' ? windowFileInputRef : frameFileInputRef;
+    if (ref.current) ref.current.value = '';
+  };
+
+  const handleStagedTitleChange = (slot: ScreenSlot, newTitle: string) => {
+    setStagedUploads((prev) => {
+      const current = prev[slot];
+      if (!current) return prev;
+      return {
+        ...prev,
+        [slot]: { ...current, title: newTitle },
+      };
+    });
+  };
+
+  // Drag-and-drop handlers per screen card
+  const handleSlotDragOver = (slot: ScreenSlot, e: React.DragEvent) => {
+    e.preventDefault();
+    e.stopPropagation();
+    if (dragOverSlot !== slot) setDragOverSlot(slot);
+  };
+
+  const handleSlotDragLeave = (slot: ScreenSlot, e: React.DragEvent) => {
+    e.preventDefault();
+    e.stopPropagation();
+    if (dragOverSlot === slot) setDragOverSlot(null);
+  };
+
+  const handleSlotDrop = (slot: ScreenSlot, e: React.DragEvent) => {
+    e.preventDefault();
+    e.stopPropagation();
+    setDragOverSlot(null);
+    const droppedFile = e.dataTransfer.files?.[0];
+    if (droppedFile) handleStageFile(slot, droppedFile);
+  };
 
   // Dropdown Handlers
   const handleTableChange = (value: string) => {
@@ -329,6 +423,8 @@ export function CustomPresetModal({
     }
   };
 
+  const stagedCount = (['table', 'window', 'frame'] as ScreenSlot[]).filter((s) => Boolean(stagedUploads[s])).length;
+
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!name.trim()) {
@@ -339,7 +435,110 @@ export function CustomPresetModal({
     setIsSubmitting(true);
     setError(null);
 
-    const targetId = presetToEdit?.id || `custom_${Date.now()}_${name.trim().toLowerCase().replace(/[^a-z0-9]/g, '_')}`;
+    let resolvedTableTitle = customTableTitle;
+    let resolvedTableUrl = customTableUrl;
+    let resolvedWindowTitle = customWindowTitle;
+    let resolvedWindowUrl = customWindowUrl;
+    let resolvedFrameTitle = customFrameTitle;
+    let resolvedFrameUrl = customFrameUrl;
+
+    // 1. Upload any staged inline artwork files first (in parallel)
+    const slotsToUpload = (['table', 'window', 'frame'] as ScreenSlot[]).filter((s) => Boolean(stagedUploads[s]));
+
+    if (slotsToUpload.length > 0) {
+      setSubmitStatus(
+        `Uploading ${slotsToUpload.length} artwork file${slotsToUpload.length > 1 ? 's' : ''} to library...`
+      );
+      const effectiveCardId = (cardId ? normalizeNfcTapCard(cardId) || cardId : '') || 'guest';
+      const effectiveName = userName || (cardId ? 'Member' : 'Guest');
+
+      const uploadResults = await Promise.all(
+        slotsToUpload.map(async (slot) => {
+          const staged = stagedUploads[slot]!;
+          try {
+            const { dataUrl, mimeType } = await optimizeGameRoomMediaFile(staged.file);
+            const mediaType: 'map' | 'video' | 'image' | 'portrait' =
+              slot === 'table'
+                ? 'map'
+                : slot === 'window'
+                ? staged.isVideo
+                  ? 'video'
+                  : 'image'
+                : 'portrait';
+
+            const finalTitle =
+              staged.title.trim() || `${name.trim()} ${SCREEN_SUFFIX[slot]}`;
+
+            const res = await uploadGameRoomMedia({
+              cardId: effectiveCardId,
+              uploaderName: effectiveName,
+              title: finalTitle,
+              type: mediaType,
+              targetScreen: slot,
+              visibility,
+              fileData: dataUrl,
+              fileName: staged.file.name,
+              mimeType,
+            });
+
+            if (res.success && res.item) {
+              return { slot, ok: true as const, item: res.item };
+            }
+            return { slot, ok: false as const, error: res.error || `Failed to upload ${SCREEN_SUFFIX[slot]} art.` };
+          } catch (err: unknown) {
+            const msg = err instanceof Error ? err.message : 'Unexpected upload error';
+            return { slot, ok: false as const, error: msg };
+          }
+        })
+      );
+
+      const succeededItems: GameRoomMediaItem[] = [];
+      const failedErrors: string[] = [];
+
+      for (const result of uploadResults) {
+        if (result.ok) {
+          succeededItems.push(result.item);
+          const itemKey = `custom:${result.item.id || result.item.fileId}`;
+          if (result.slot === 'table') {
+            resolvedTableTitle = result.item.title;
+            resolvedTableUrl = result.item.url;
+            setTableSelectKey(itemKey);
+            setCustomTableTitle(result.item.title);
+            setCustomTableUrl(result.item.url);
+          } else if (result.slot === 'window') {
+            resolvedWindowTitle = result.item.title;
+            resolvedWindowUrl = result.item.url;
+            setWindowSelectKey(itemKey);
+            setCustomWindowTitle(result.item.title);
+            setCustomWindowUrl(result.item.url);
+          } else if (result.slot === 'frame') {
+            resolvedFrameTitle = result.item.title;
+            resolvedFrameUrl = result.item.url;
+            setFrameSelectKey(itemKey);
+            setCustomFrameTitle(result.item.title);
+            setCustomFrameUrl(result.item.url);
+          }
+          handleClearStagedFile(result.slot);
+        } else {
+          failedErrors.push(`${SCREEN_SUFFIX[result.slot]}: ${result.error}`);
+        }
+      }
+
+      if (succeededItems.length > 0) {
+        onMediaUploaded?.(succeededItems);
+      }
+
+      if (failedErrors.length > 0) {
+        setError(`Could not upload all art files (${failedErrors.join(' • ')}). Any succeeded files are already linked — try saving again.`);
+        setIsSubmitting(false);
+        setSubmitStatus('');
+        return;
+      }
+    }
+
+    // 2. Save the Custom Preset
+    setSubmitStatus('Saving preset...');
+    const targetId = presetToEdit?.id || buildCustomPresetId(name);
 
     const presetPayload: Partial<GameRoomPreset> = {
       id: targetId,
@@ -349,12 +548,12 @@ export function CustomPresetModal({
       lightingName: lightingName || 'Custom Chamber Lighting',
       lightingHex,
       brightness,
-      tableMedia: customTableTitle || 'The Arcane Library Map',
-      tableMediaUrl: customTableUrl || undefined,
-      windowMedia: customWindowTitle || 'Rain on Castle Glass',
-      windowMediaUrl: customWindowUrl || undefined,
-      frameMedia: customFrameTitle || 'Archmage Ignis (Wise Wizard)',
-      frameMediaUrl: customFrameUrl || undefined,
+      tableMedia: resolvedTableTitle || 'The Arcane Library Map',
+      tableMediaUrl: resolvedTableUrl || undefined,
+      windowMedia: resolvedWindowTitle || 'Rain on Castle Glass',
+      windowMediaUrl: resolvedWindowUrl || undefined,
+      frameMedia: resolvedFrameTitle || 'Archmage Ignis (Wise Wizard)',
+      frameMediaUrl: resolvedFrameUrl || undefined,
       cardId: presetToEdit?.cardId || cardId || '',
       uploaderName: presetToEdit?.uploaderName || userName || 'Member',
       visibility,
@@ -364,6 +563,7 @@ export function CustomPresetModal({
 
     const res = await saveGameRoomPreset(presetPayload);
     setIsSubmitting(false);
+    setSubmitStatus('');
 
     if (res.success && res.preset) {
       onPresetSaved(res.preset);
@@ -373,15 +573,81 @@ export function CustomPresetModal({
     }
   };
 
+  // Helper to render the staged upload preview box inside each screen section
+  const renderStagedPreview = (slot: ScreenSlot, accentColor: 'emerald' | 'blue' | 'purple') => {
+    const staged = stagedUploads[slot];
+    if (!staged) return null;
+
+    const accentBorder =
+      accentColor === 'emerald'
+        ? 'border-emerald-300 bg-emerald-50/70'
+        : accentColor === 'blue'
+        ? 'border-blue-300 bg-blue-50/70'
+        : 'border-purple-300 bg-purple-50/70';
+
+    const ringColor =
+      accentColor === 'emerald'
+        ? 'focus:ring-emerald-500'
+        : accentColor === 'blue'
+        ? 'focus:ring-blue-500'
+        : 'focus:ring-purple-500';
+
+    return (
+      <div className={`p-3 rounded-xl border ${accentBorder} flex items-center gap-3`}>
+        <div className="w-16 h-16 rounded-xl overflow-hidden bg-stone-900 border border-black/10 shrink-0 flex items-center justify-center relative">
+          {staged.previewUrl ? (
+            <img
+              src={staged.previewUrl}
+              alt={staged.title}
+              className="w-full h-full object-cover"
+            />
+          ) : (
+            <Film className="w-6 h-6 text-blue-300" />
+          )}
+        </div>
+        <div className="flex-1 min-w-0 space-y-1.5">
+          <div className="flex items-center justify-between gap-2">
+            <span className="text-[10px] font-bold uppercase tracking-wider text-stone-600 truncate">
+              New Upload • {staged.file.name} ({formatFileSize(staged.file.size)})
+            </span>
+            <button
+              type="button"
+              onClick={() => handleClearStagedFile(slot)}
+              disabled={isSubmitting}
+              className="text-[10px] font-bold text-red-600 hover:text-red-700 flex items-center gap-1 shrink-0 cursor-pointer disabled:opacity-50"
+              title="Remove staged upload and choose existing media instead"
+            >
+              <Trash2 className="w-3 h-3" />
+              <span>Remove</span>
+            </button>
+          </div>
+          <input
+            type="text"
+            value={staged.title}
+            onChange={(e) => handleStagedTitleChange(slot, e.target.value)}
+            disabled={isSubmitting}
+            placeholder={`e.g. ${name.trim() || 'Forest'} ${SCREEN_SUFFIX[slot]}`}
+            className={`w-full px-2.5 py-1.5 rounded-lg border border-stone-300 bg-white text-xs font-semibold text-stone-900 focus:outline-hidden focus:ring-2 ${ringColor}`}
+          />
+          <p className="text-[10px] text-stone-500">
+            Will upload to Media Library ({visibility === 'private' ? 'Just Me' : 'Everyone'}) and link when you save.
+          </p>
+        </div>
+      </div>
+    );
+  };
+
   return (
     <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-xs flex items-center justify-center p-3 sm:p-4 overflow-y-auto">
-      <div className="bg-white rounded-3xl max-w-xl w-full border border-stone-200 shadow-2xl overflow-hidden my-6 animate-in fade-in zoom-in-95 duration-200">
+      <div className="bg-white rounded-3xl max-w-2xl w-full border border-stone-200 shadow-2xl overflow-hidden my-6 animate-in fade-in zoom-in-95 duration-200">
         {/* Header */}
         <div className="p-5 sm:p-6 bg-gradient-to-r from-stone-900 to-stone-800 text-white flex items-center justify-between">
           <div className="flex items-center gap-3">
-            <div className={`w-10 h-10 rounded-2xl flex items-center justify-center ${
-              isEditing ? 'bg-blue-500/20 text-blue-400' : 'bg-amber-500/20 text-amber-400'
-            }`}>
+            <div
+              className={`w-10 h-10 rounded-2xl flex items-center justify-center ${
+                isEditing ? 'bg-blue-500/20 text-blue-400' : 'bg-amber-500/20 text-amber-400'
+              }`}
+            >
               {isEditing ? <Pencil className="w-5 h-5" /> : <Sparkles className="w-5 h-5" />}
             </div>
             <div>
@@ -390,22 +656,23 @@ export function CustomPresetModal({
               </h3>
               <p className="text-xs text-stone-300">
                 {isEditing
-                  ? 'Update lighting, display media, and privacy settings.'
-                  : '1-touch atmospheric room scene for lighting, battlemaps & screen atmosphere.'}
+                  ? 'Update lighting, display media, or upload new artwork directly.'
+                  : 'Pick existing media or upload a Battlemap, Window Scene & Frame Art all at once.'}
               </p>
             </div>
           </div>
           <button
             type="button"
             onClick={onClose}
-            className="w-8 h-8 rounded-full bg-white/10 hover:bg-white/20 text-stone-300 hover:text-white flex items-center justify-center transition-colors cursor-pointer"
+            disabled={isSubmitting}
+            className="w-8 h-8 rounded-full bg-white/10 hover:bg-white/20 text-stone-300 hover:text-white flex items-center justify-center transition-colors cursor-pointer disabled:opacity-50"
           >
             <X className="w-4 h-4" />
           </button>
         </div>
 
         {/* Form Body */}
-        <form onSubmit={handleSubmit} className="p-5 sm:p-6 space-y-5 max-h-[75vh] overflow-y-auto text-xs">
+        <form onSubmit={handleSubmit} className="p-5 sm:p-6 space-y-5 max-h-[78vh] overflow-y-auto text-xs">
           {error && (
             <div className="p-3.5 rounded-xl bg-red-50 border border-red-200 text-red-700 flex items-center gap-2 font-medium">
               <AlertCircle className="w-4 h-4 shrink-0" />
@@ -424,7 +691,7 @@ export function CustomPresetModal({
                 required
                 value={name}
                 onChange={(e) => setName(e.target.value)}
-                placeholder="e.g. Village Ambush, Dragon Lair, Tavern Brawl"
+                placeholder="e.g. Forest Ambush, Dragon Lair, Tavern Brawl"
                 className="w-full px-3.5 py-2.5 rounded-xl border border-stone-200 text-xs text-stone-900 focus:outline-hidden focus:ring-2 focus:ring-amber-500 font-semibold"
               />
             </div>
@@ -456,8 +723,8 @@ export function CustomPresetModal({
               type="text"
               value={description}
               onChange={(e) => setDescription(e.target.value)}
-              placeholder="e.g. Thunder claps outside as the party breaches the temple doors."
-              className="w-full px-3.5 py-2 rounded-xl border border-stone-200 text-xs text-stone-900 focus:outline-hidden focus:ring-2 focus:ring-amber-500"
+              placeholder="e.g. Mist drifts between towering pine trees as wolves circle the clearing."
+              className="w-full px-3.5 py-2.5 rounded-xl border border-stone-200 text-xs text-stone-900 focus:outline-hidden focus:ring-2 focus:ring-amber-500"
             />
           </div>
 
@@ -524,290 +791,400 @@ export function CustomPresetModal({
             </div>
           </div>
 
-          {/* 3. Screen Displays Configuration (Dropdowns from Existing Media) */}
+          {/* 3. Screen Displays Configuration (Select Existing OR Upload New Art Inline) */}
           <div className="space-y-4">
-            <div>
-              <span className="font-bold text-stone-700 uppercase tracking-wider block">
-                Display Screens & Media Selection
-              </span>
-              <p className="text-[11px] text-stone-500">
-                Choose the battlemap, window ambiance, and portrait art for each room device.
-              </p>
+            <div className="flex items-center justify-between gap-2">
+              <div>
+                <span className="font-bold text-stone-700 uppercase tracking-wider block">
+                  Display Screens &amp; Artwork
+                </span>
+                <p className="text-[11px] text-stone-500">
+                  Choose from your library or upload new art right here (drag &amp; drop onto any screen card).
+                </p>
+              </div>
+              {stagedCount > 0 && (
+                <span className="text-[10px] font-bold bg-[#344ea2] text-white px-2.5 py-1 rounded-full shrink-0">
+                  {stagedCount} new file{stagedCount > 1 ? 's' : ''} queued
+                </span>
+              )}
             </div>
 
             {/* A) Tabletop Projector Battlemap */}
-            <div className="p-4 rounded-2xl bg-stone-50 border border-stone-200 space-y-2.5">
-              <div className="flex items-center justify-between">
+            <div
+              onDragOver={(e) => handleSlotDragOver('table', e)}
+              onDragLeave={(e) => handleSlotDragLeave('table', e)}
+              onDrop={(e) => handleSlotDrop('table', e)}
+              className={`p-4 rounded-2xl border space-y-2.5 transition-colors ${
+                dragOverSlot === 'table'
+                  ? 'bg-emerald-50 border-emerald-400 border-dashed ring-2 ring-emerald-300/40'
+                  : 'bg-stone-50 border-stone-200'
+              }`}
+            >
+              <input
+                ref={tableFileInputRef}
+                type="file"
+                accept="image/*"
+                className="hidden"
+                onChange={(e) => handleStageFile('table', e.target.files?.[0])}
+              />
+              <div className="flex items-center justify-between gap-2 flex-wrap">
                 <span className="font-bold text-stone-800 flex items-center gap-1.5 text-xs">
                   <Map className="w-4 h-4 text-emerald-600" />
                   <span>Tabletop Projector Battlemap</span>
                 </span>
-                {tableSelectKey.startsWith('custom:') && (
-                  <span className="text-[10px] text-emerald-700 font-bold bg-emerald-100 px-2 py-0.5 rounded-full">
-                    ✓ Uploaded Custom Map
-                  </span>
-                )}
-                {tableSelectKey.startsWith('builtin:') && (
-                  <span className="text-[10px] text-stone-600 font-bold bg-stone-200 px-2 py-0.5 rounded-full">
-                    Built-in Map
-                  </span>
-                )}
+                <div className="flex items-center gap-2">
+                  {stagedUploads.table ? (
+                    <span className="text-[10px] text-emerald-800 font-bold bg-emerald-200/80 px-2 py-0.5 rounded-full">
+                      ⬆ Ready to Upload
+                    </span>
+                  ) : tableSelectKey.startsWith('custom:') ? (
+                    <span className="text-[10px] text-emerald-700 font-bold bg-emerald-100 px-2 py-0.5 rounded-full">
+                      ✓ Library Map
+                    </span>
+                  ) : tableSelectKey.startsWith('builtin:') ? (
+                    <span className="text-[10px] text-stone-600 font-bold bg-stone-200 px-2 py-0.5 rounded-full">
+                      Built-in Map
+                    </span>
+                  ) : null}
+                  <button
+                    type="button"
+                    onClick={() => tableFileInputRef.current?.click()}
+                    disabled={isSubmitting}
+                    className="px-2.5 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-[11px] flex items-center gap-1 shadow-2xs transition-colors cursor-pointer disabled:opacity-50"
+                  >
+                    <Upload className="w-3 h-3" />
+                    <span>{stagedUploads.table ? 'Replace File' : 'Upload Map'}</span>
+                  </button>
+                </div>
               </div>
 
-              {/* Table Dropdown Selector */}
-              <select
-                value={tableSelectKey}
-                onChange={(e) => handleTableChange(e.target.value)}
-                className="w-full px-3.5 py-2.5 rounded-xl border border-stone-300 bg-white font-semibold text-stone-800 text-xs shadow-2xs focus:ring-2 focus:ring-emerald-500 focus:outline-hidden cursor-pointer"
-              >
-                {/* 1. Uploaded Battlemaps */}
-                <optgroup label="🗺️ Uploaded Custom Battlemaps">
-                  {customTableMaps.map((item) => (
-                    <option key={`custom:${item.id || item.fileId}`} value={`custom:${item.id || item.fileId}`}>
-                      🗺️ {item.title} {item.uploaderName ? `(by ${item.uploaderName})` : ''}
-                    </option>
-                  ))}
-                  {customTableMaps.length === 0 && (
-                    <option disabled value="">(No custom battlemaps uploaded yet)</option>
-                  )}
-                </optgroup>
-
-                {/* 2. Built-in Maps */}
-                <optgroup label="✨ Standard Chamber Battlemaps">
-                  {STANDARD_TABLE_MAPS.map((bm) => (
-                    <option key={`builtin:${bm.title}`} value={`builtin:${bm.title}`}>
-                      {bm.icon} {bm.title}
-                    </option>
-                  ))}
-                </optgroup>
-
-                {/* 3. Other Uploaded Media */}
-                {otherMediaItems.length > 0 && (
-                  <optgroup label="📁 Other Uploaded Media">
-                    {otherMediaItems.map((item) => (
-                      <option key={`custom:${item.id || item.fileId}`} value={`custom:${item.id || item.fileId}`}>
-                        📄 {item.title} ({item.type})
-                      </option>
-                    ))}
-                  </optgroup>
-                )}
-
-                {/* 4. Manual Custom */}
-                <optgroup label="⚙️ Custom / Manual Entry">
-                  <option value="manual">✏️ Type Custom Title / URL...</option>
-                </optgroup>
-              </select>
-
-              {/* Manual Input Fallback */}
-              {tableSelectKey === 'manual' ? (
-                <div className="space-y-2 pt-1 border-t border-stone-200">
-                  <input
-                    type="text"
-                    value={customTableTitle}
-                    onChange={(e) => setCustomTableTitle(e.target.value)}
-                    placeholder="Enter Custom Battlemap Title"
-                    className="w-full px-3 py-2 rounded-xl border border-stone-300 bg-white text-xs"
-                    required
-                  />
-                  <input
-                    type="text"
-                    value={customTableUrl}
-                    onChange={(e) => setCustomTableUrl(e.target.value)}
-                    placeholder="Custom Map URL (optional direct image/stream link)"
-                    className="w-full px-3 py-2 rounded-xl border border-stone-300 bg-white text-xs"
-                  />
-                </div>
+              {stagedUploads.table ? (
+                renderStagedPreview('table', 'emerald')
               ) : (
-                <div className="text-[11px] text-stone-500 flex items-center justify-between px-1">
-                  <span className="truncate">Active: <strong className="text-stone-800">{customTableTitle}</strong></span>
-                  {customTableUrl && (
-                    <span className="text-[10px] text-emerald-600 font-mono font-medium">✓ Linked</span>
+                <>
+                  {/* Table Dropdown Selector */}
+                  <select
+                    value={tableSelectKey}
+                    onChange={(e) => handleTableChange(e.target.value)}
+                    className="w-full px-3.5 py-2.5 rounded-xl border border-stone-300 bg-white font-semibold text-stone-800 text-xs shadow-2xs focus:ring-2 focus:ring-emerald-500 focus:outline-hidden cursor-pointer"
+                  >
+                    <optgroup label="🗺️ Uploaded Custom Battlemaps">
+                      {customTableMaps.map((item) => (
+                        <option key={`custom:${item.id || item.fileId}`} value={`custom:${item.id || item.fileId}`}>
+                          🗺️ {item.title} {item.uploaderName ? `(by ${item.uploaderName})` : ''}
+                        </option>
+                      ))}
+                      {customTableMaps.length === 0 && (
+                        <option disabled value="">
+                          (No custom battlemaps uploaded yet)
+                        </option>
+                      )}
+                    </optgroup>
+
+                    <optgroup label="✨ Standard Chamber Battlemaps">
+                      {STANDARD_TABLE_MAPS.map((bm) => (
+                        <option key={`builtin:${bm.title}`} value={`builtin:${bm.title}`}>
+                          {bm.icon} {bm.title}
+                        </option>
+                      ))}
+                    </optgroup>
+
+                    {otherMediaItems.length > 0 && (
+                      <optgroup label="📁 Other Uploaded Media">
+                        {otherMediaItems.map((item) => (
+                          <option key={`custom:${item.id || item.fileId}`} value={`custom:${item.id || item.fileId}`}>
+                            📄 {item.title} ({item.type})
+                          </option>
+                        ))}
+                      </optgroup>
+                    )}
+
+                    <optgroup label="⚙️ Custom / Manual Entry">
+                      <option value="manual">✏️ Type Custom Title / URL...</option>
+                    </optgroup>
+                  </select>
+
+                  {tableSelectKey === 'manual' ? (
+                    <div className="space-y-2 pt-1 border-t border-stone-200">
+                      <input
+                        type="text"
+                        value={customTableTitle}
+                        onChange={(e) => setCustomTableTitle(e.target.value)}
+                        placeholder="Enter Custom Battlemap Title"
+                        className="w-full px-3 py-2 rounded-xl border border-stone-300 bg-white text-xs"
+                        required
+                      />
+                      <input
+                        type="text"
+                        value={customTableUrl}
+                        onChange={(e) => setCustomTableUrl(e.target.value)}
+                        placeholder="Custom Map URL (optional direct image/stream link)"
+                        className="w-full px-3 py-2 rounded-xl border border-stone-300 bg-white text-xs"
+                      />
+                    </div>
+                  ) : (
+                    <div className="text-[11px] text-stone-500 flex items-center justify-between px-1">
+                      <span className="truncate">
+                        Active: <strong className="text-stone-800">{customTableTitle}</strong>
+                      </span>
+                      {customTableUrl && (
+                        <span className="text-[10px] text-emerald-600 font-mono font-medium">✓ Linked</span>
+                      )}
+                    </div>
                   )}
-                </div>
+                </>
               )}
             </div>
 
             {/* B) 53" Window TV Atmosphere */}
-            <div className="p-4 rounded-2xl bg-stone-50 border border-stone-200 space-y-2.5">
-              <div className="flex items-center justify-between">
+            <div
+              onDragOver={(e) => handleSlotDragOver('window', e)}
+              onDragLeave={(e) => handleSlotDragLeave('window', e)}
+              onDrop={(e) => handleSlotDrop('window', e)}
+              className={`p-4 rounded-2xl border space-y-2.5 transition-colors ${
+                dragOverSlot === 'window'
+                  ? 'bg-blue-50 border-blue-400 border-dashed ring-2 ring-blue-300/40'
+                  : 'bg-stone-50 border-stone-200'
+              }`}
+            >
+              <input
+                ref={windowFileInputRef}
+                type="file"
+                accept="image/*,video/mp4,video/webm"
+                className="hidden"
+                onChange={(e) => handleStageFile('window', e.target.files?.[0])}
+              />
+              <div className="flex items-center justify-between gap-2 flex-wrap">
                 <span className="font-bold text-stone-800 flex items-center gap-1.5 text-xs">
                   <Tv className="w-4 h-4 text-blue-600" />
                   <span>53&quot; Window TV Atmosphere</span>
                 </span>
-                {windowSelectKey.startsWith('custom:') && (
-                  <span className="text-[10px] text-blue-700 font-bold bg-blue-100 px-2 py-0.5 rounded-full">
-                    ✓ Uploaded Video Loop
-                  </span>
-                )}
-                {windowSelectKey.startsWith('builtin:') && (
-                  <span className="text-[10px] text-stone-600 font-bold bg-stone-200 px-2 py-0.5 rounded-full">
-                    Built-in Atmosphere
-                  </span>
-                )}
+                <div className="flex items-center gap-2">
+                  {stagedUploads.window ? (
+                    <span className="text-[10px] text-blue-800 font-bold bg-blue-200/80 px-2 py-0.5 rounded-full">
+                      ⬆ Ready to Upload
+                    </span>
+                  ) : windowSelectKey.startsWith('custom:') ? (
+                    <span className="text-[10px] text-blue-700 font-bold bg-blue-100 px-2 py-0.5 rounded-full">
+                      ✓ Library Scene
+                    </span>
+                  ) : windowSelectKey.startsWith('builtin:') ? (
+                    <span className="text-[10px] text-stone-600 font-bold bg-stone-200 px-2 py-0.5 rounded-full">
+                      Built-in Atmosphere
+                    </span>
+                  ) : null}
+                  <button
+                    type="button"
+                    onClick={() => windowFileInputRef.current?.click()}
+                    disabled={isSubmitting}
+                    className="px-2.5 py-1 rounded-lg bg-blue-600 hover:bg-blue-700 text-white font-bold text-[11px] flex items-center gap-1 shadow-2xs transition-colors cursor-pointer disabled:opacity-50"
+                  >
+                    <Upload className="w-3 h-3" />
+                    <span>{stagedUploads.window ? 'Replace File' : 'Upload Window Art'}</span>
+                  </button>
+                </div>
               </div>
 
-              {/* Window Dropdown Selector */}
-              <select
-                value={windowSelectKey}
-                onChange={(e) => handleWindowChange(e.target.value)}
-                className="w-full px-3.5 py-2.5 rounded-xl border border-stone-300 bg-white font-semibold text-stone-800 text-xs shadow-2xs focus:ring-2 focus:ring-blue-500 focus:outline-hidden cursor-pointer"
-              >
-                {/* 1. Uploaded Window Scenes */}
-                <optgroup label="📺 Uploaded Video Loops & Atmosphere">
-                  {customWindowScenes.map((item) => (
-                    <option key={`custom:${item.id || item.fileId}`} value={`custom:${item.id || item.fileId}`}>
-                      📺 {item.title} {item.uploaderName ? `(by ${item.uploaderName})` : ''}
-                    </option>
-                  ))}
-                  {customWindowScenes.length === 0 && (
-                    <option disabled value="">(No custom window loops uploaded yet)</option>
-                  )}
-                </optgroup>
-
-                {/* 2. Built-in Atmospheres */}
-                <optgroup label="✨ Standard Window Atmospheres">
-                  {STANDARD_WINDOW_SCENES.map((ws) => (
-                    <option key={`builtin:${ws.title}`} value={`builtin:${ws.title}`}>
-                      {ws.icon} {ws.title}
-                    </option>
-                  ))}
-                </optgroup>
-
-                {/* 3. Other Uploaded Media */}
-                {otherMediaItems.length > 0 && (
-                  <optgroup label="📁 Other Uploaded Media">
-                    {otherMediaItems.map((item) => (
-                      <option key={`custom:${item.id || item.fileId}`} value={`custom:${item.id || item.fileId}`}>
-                        📄 {item.title} ({item.type})
-                      </option>
-                    ))}
-                  </optgroup>
-                )}
-
-                {/* 4. Manual Custom */}
-                <optgroup label="⚙️ Custom / Manual Entry">
-                  <option value="manual">✏️ Type Custom Title / URL...</option>
-                </optgroup>
-              </select>
-
-              {/* Manual Input Fallback */}
-              {windowSelectKey === 'manual' ? (
-                <div className="space-y-2 pt-1 border-t border-stone-200">
-                  <input
-                    type="text"
-                    value={customWindowTitle}
-                    onChange={(e) => setCustomWindowTitle(e.target.value)}
-                    placeholder="Enter Custom Window Scene Title"
-                    className="w-full px-3 py-2 rounded-xl border border-stone-300 bg-white text-xs"
-                    required
-                  />
-                  <input
-                    type="text"
-                    value={customWindowUrl}
-                    onChange={(e) => setCustomWindowUrl(e.target.value)}
-                    placeholder="Custom Video URL (optional MP4 or WebM link)"
-                    className="w-full px-3 py-2 rounded-xl border border-stone-300 bg-white text-xs"
-                  />
-                </div>
+              {stagedUploads.window ? (
+                renderStagedPreview('window', 'blue')
               ) : (
-                <div className="text-[11px] text-stone-500 flex items-center justify-between px-1">
-                  <span className="truncate">Active: <strong className="text-stone-800">{customWindowTitle}</strong></span>
-                  {customWindowUrl && (
-                    <span className="text-[10px] text-blue-600 font-mono font-medium">✓ Linked</span>
+                <>
+                  <select
+                    value={windowSelectKey}
+                    onChange={(e) => handleWindowChange(e.target.value)}
+                    className="w-full px-3.5 py-2.5 rounded-xl border border-stone-300 bg-white font-semibold text-stone-800 text-xs shadow-2xs focus:ring-2 focus:ring-blue-500 focus:outline-hidden cursor-pointer"
+                  >
+                    <optgroup label="📺 Uploaded Video Loops & Atmosphere">
+                      {customWindowScenes.map((item) => (
+                        <option key={`custom:${item.id || item.fileId}`} value={`custom:${item.id || item.fileId}`}>
+                          📺 {item.title} {item.uploaderName ? `(by ${item.uploaderName})` : ''}
+                        </option>
+                      ))}
+                      {customWindowScenes.length === 0 && (
+                        <option disabled value="">
+                          (No custom window scenes uploaded yet)
+                        </option>
+                      )}
+                    </optgroup>
+
+                    <optgroup label="✨ Standard Window Atmospheres">
+                      {STANDARD_WINDOW_SCENES.map((ws) => (
+                        <option key={`builtin:${ws.title}`} value={`builtin:${ws.title}`}>
+                          {ws.icon} {ws.title}
+                        </option>
+                      ))}
+                    </optgroup>
+
+                    {otherMediaItems.length > 0 && (
+                      <optgroup label="📁 Other Uploaded Media">
+                        {otherMediaItems.map((item) => (
+                          <option key={`custom:${item.id || item.fileId}`} value={`custom:${item.id || item.fileId}`}>
+                            📄 {item.title} ({item.type})
+                          </option>
+                        ))}
+                      </optgroup>
+                    )}
+
+                    <optgroup label="⚙️ Custom / Manual Entry">
+                      <option value="manual">✏️ Type Custom Title / URL...</option>
+                    </optgroup>
+                  </select>
+
+                  {windowSelectKey === 'manual' ? (
+                    <div className="space-y-2 pt-1 border-t border-stone-200">
+                      <input
+                        type="text"
+                        value={customWindowTitle}
+                        onChange={(e) => setCustomWindowTitle(e.target.value)}
+                        placeholder="Enter Custom Window Scene Title"
+                        className="w-full px-3 py-2 rounded-xl border border-stone-300 bg-white text-xs"
+                        required
+                      />
+                      <input
+                        type="text"
+                        value={customWindowUrl}
+                        onChange={(e) => setCustomWindowUrl(e.target.value)}
+                        placeholder="Custom Image/Video URL (optional PNG, JPG, MP4 or WebM link)"
+                        className="w-full px-3 py-2 rounded-xl border border-stone-300 bg-white text-xs"
+                      />
+                    </div>
+                  ) : (
+                    <div className="text-[11px] text-stone-500 flex items-center justify-between px-1">
+                      <span className="truncate">
+                        Active: <strong className="text-stone-800">{customWindowTitle}</strong>
+                      </span>
+                      {customWindowUrl && (
+                        <span className="text-[10px] text-blue-600 font-mono font-medium">✓ Linked</span>
+                      )}
+                    </div>
                   )}
-                </div>
+                </>
               )}
             </div>
 
             {/* C) Picture Frame NPC / Crest */}
-            <div className="p-4 rounded-2xl bg-stone-50 border border-stone-200 space-y-2.5">
-              <div className="flex items-center justify-between">
+            <div
+              onDragOver={(e) => handleSlotDragOver('frame', e)}
+              onDragLeave={(e) => handleSlotDragLeave('frame', e)}
+              onDrop={(e) => handleSlotDrop('frame', e)}
+              className={`p-4 rounded-2xl border space-y-2.5 transition-colors ${
+                dragOverSlot === 'frame'
+                  ? 'bg-purple-50 border-purple-400 border-dashed ring-2 ring-purple-300/40'
+                  : 'bg-stone-50 border-stone-200'
+              }`}
+            >
+              <input
+                ref={frameFileInputRef}
+                type="file"
+                accept="image/*"
+                className="hidden"
+                onChange={(e) => handleStageFile('frame', e.target.files?.[0])}
+              />
+              <div className="flex items-center justify-between gap-2 flex-wrap">
                 <span className="font-bold text-stone-800 flex items-center gap-1.5 text-xs">
                   <ImageIcon className="w-4 h-4 text-purple-600" />
                   <span>Picture Frame NPC / Crest Art</span>
                 </span>
-                {frameSelectKey.startsWith('custom:') && (
-                  <span className="text-[10px] text-purple-700 font-bold bg-purple-100 px-2 py-0.5 rounded-full">
-                    ✓ Uploaded Portrait
-                  </span>
-                )}
-                {frameSelectKey.startsWith('builtin:') && (
-                  <span className="text-[10px] text-stone-600 font-bold bg-stone-200 px-2 py-0.5 rounded-full">
-                    Built-in Portrait
-                  </span>
-                )}
+                <div className="flex items-center gap-2">
+                  {stagedUploads.frame ? (
+                    <span className="text-[10px] text-purple-800 font-bold bg-purple-200/80 px-2 py-0.5 rounded-full">
+                      ⬆ Ready to Upload
+                    </span>
+                  ) : frameSelectKey.startsWith('custom:') ? (
+                    <span className="text-[10px] text-purple-700 font-bold bg-purple-100 px-2 py-0.5 rounded-full">
+                      ✓ Library Portrait
+                    </span>
+                  ) : frameSelectKey.startsWith('builtin:') ? (
+                    <span className="text-[10px] text-stone-600 font-bold bg-stone-200 px-2 py-0.5 rounded-full">
+                      Built-in Portrait
+                    </span>
+                  ) : null}
+                  <button
+                    type="button"
+                    onClick={() => frameFileInputRef.current?.click()}
+                    disabled={isSubmitting}
+                    className="px-2.5 py-1 rounded-lg bg-purple-600 hover:bg-purple-700 text-white font-bold text-[11px] flex items-center gap-1 shadow-2xs transition-colors cursor-pointer disabled:opacity-50"
+                  >
+                    <Upload className="w-3 h-3" />
+                    <span>{stagedUploads.frame ? 'Replace File' : 'Upload Frame Art'}</span>
+                  </button>
+                </div>
               </div>
 
-              {/* Frame Dropdown Selector */}
-              <select
-                value={frameSelectKey}
-                onChange={(e) => handleFrameChange(e.target.value)}
-                className="w-full px-3.5 py-2.5 rounded-xl border border-stone-300 bg-white font-semibold text-stone-800 text-xs shadow-2xs focus:ring-2 focus:ring-purple-500 focus:outline-hidden cursor-pointer"
-              >
-                {/* 1. Uploaded Portraits */}
-                <optgroup label="🖼️ Uploaded Portraits & Crests">
-                  {customFramePortraits.map((item) => (
-                    <option key={`custom:${item.id || item.fileId}`} value={`custom:${item.id || item.fileId}`}>
-                      🖼️ {item.title} {item.uploaderName ? `(by ${item.uploaderName})` : ''}
-                    </option>
-                  ))}
-                  {customFramePortraits.length === 0 && (
-                    <option disabled value="">(No custom portraits uploaded yet)</option>
-                  )}
-                </optgroup>
-
-                {/* 2. Built-in Portraits */}
-                <optgroup label="✨ Standard Frame Portraits">
-                  {STANDARD_FRAME_PORTRAITS.map((fp) => (
-                    <option key={`builtin:${fp.title}`} value={`builtin:${fp.title}`}>
-                      {fp.icon} {fp.title}
-                    </option>
-                  ))}
-                </optgroup>
-
-                {/* 3. Other Uploaded Media */}
-                {otherMediaItems.length > 0 && (
-                  <optgroup label="📁 Other Uploaded Media">
-                    {otherMediaItems.map((item) => (
-                      <option key={`custom:${item.id || item.fileId}`} value={`custom:${item.id || item.fileId}`}>
-                        📄 {item.title} ({item.type})
-                      </option>
-                    ))}
-                  </optgroup>
-                )}
-
-                {/* 4. Manual Custom */}
-                <optgroup label="⚙️ Custom / Manual Entry">
-                  <option value="manual">✏️ Type Custom Title / URL...</option>
-                </optgroup>
-              </select>
-
-              {/* Manual Input Fallback */}
-              {frameSelectKey === 'manual' ? (
-                <div className="space-y-2 pt-1 border-t border-stone-200">
-                  <input
-                    type="text"
-                    value={customFrameTitle}
-                    onChange={(e) => setCustomFrameTitle(e.target.value)}
-                    placeholder="Enter Custom Portrait Title"
-                    className="w-full px-3 py-2 rounded-xl border border-stone-300 bg-white text-xs"
-                    required
-                  />
-                  <input
-                    type="text"
-                    value={customFrameUrl}
-                    onChange={(e) => setCustomFrameUrl(e.target.value)}
-                    placeholder="Custom Portrait Image URL (optional)"
-                    className="w-full px-3 py-2 rounded-xl border border-stone-300 bg-white text-xs"
-                  />
-                </div>
+              {stagedUploads.frame ? (
+                renderStagedPreview('frame', 'purple')
               ) : (
-                <div className="text-[11px] text-stone-500 flex items-center justify-between px-1">
-                  <span className="truncate">Active: <strong className="text-stone-800">{customFrameTitle}</strong></span>
-                  {customFrameUrl && (
-                    <span className="text-[10px] text-purple-600 font-mono font-medium">✓ Linked</span>
+                <>
+                  <select
+                    value={frameSelectKey}
+                    onChange={(e) => handleFrameChange(e.target.value)}
+                    className="w-full px-3.5 py-2.5 rounded-xl border border-stone-300 bg-white font-semibold text-stone-800 text-xs shadow-2xs focus:ring-2 focus:ring-purple-500 focus:outline-hidden cursor-pointer"
+                  >
+                    <optgroup label="🖼️ Uploaded Portraits & Crests">
+                      {customFramePortraits.map((item) => (
+                        <option key={`custom:${item.id || item.fileId}`} value={`custom:${item.id || item.fileId}`}>
+                          🖼️ {item.title} {item.uploaderName ? `(by ${item.uploaderName})` : ''}
+                        </option>
+                      ))}
+                      {customFramePortraits.length === 0 && (
+                        <option disabled value="">
+                          (No custom portraits uploaded yet)
+                        </option>
+                      )}
+                    </optgroup>
+
+                    <optgroup label="✨ Standard Frame Portraits">
+                      {STANDARD_FRAME_PORTRAITS.map((fp) => (
+                        <option key={`builtin:${fp.title}`} value={`builtin:${fp.title}`}>
+                          {fp.icon} {fp.title}
+                        </option>
+                      ))}
+                    </optgroup>
+
+                    {otherMediaItems.length > 0 && (
+                      <optgroup label="📁 Other Uploaded Media">
+                        {otherMediaItems.map((item) => (
+                          <option key={`custom:${item.id || item.fileId}`} value={`custom:${item.id || item.fileId}`}>
+                            📄 {item.title} ({item.type})
+                          </option>
+                        ))}
+                      </optgroup>
+                    )}
+
+                    <optgroup label="⚙️ Custom / Manual Entry">
+                      <option value="manual">✏️ Type Custom Title / URL...</option>
+                    </optgroup>
+                  </select>
+
+                  {frameSelectKey === 'manual' ? (
+                    <div className="space-y-2 pt-1 border-t border-stone-200">
+                      <input
+                        type="text"
+                        value={customFrameTitle}
+                        onChange={(e) => setCustomFrameTitle(e.target.value)}
+                        placeholder="Enter Custom Portrait Title"
+                        className="w-full px-3 py-2 rounded-xl border border-stone-300 bg-white text-xs"
+                        required
+                      />
+                      <input
+                        type="text"
+                        value={customFrameUrl}
+                        onChange={(e) => setCustomFrameUrl(e.target.value)}
+                        placeholder="Custom Portrait Image URL (optional)"
+                        className="w-full px-3 py-2 rounded-xl border border-stone-300 bg-white text-xs"
+                      />
+                    </div>
+                  ) : (
+                    <div className="text-[11px] text-stone-500 flex items-center justify-between px-1">
+                      <span className="truncate">
+                        Active: <strong className="text-stone-800">{customFrameTitle}</strong>
+                      </span>
+                      {customFrameUrl && (
+                        <span className="text-[10px] text-purple-600 font-mono font-medium">✓ Linked</span>
+                      )}
+                    </div>
                   )}
-                </div>
+                </>
               )}
             </div>
           </div>
@@ -815,7 +1192,7 @@ export function CustomPresetModal({
           {/* 4. Privacy & Audience */}
           <div className="space-y-2 pt-1 border-t border-stone-100">
             <label className="font-bold text-stone-700 uppercase tracking-wider block">
-              Privacy & Audience
+              Privacy &amp; Audience {stagedCount > 0 && '(Applies to Preset & New Uploads)'}
             </label>
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <button
@@ -837,7 +1214,7 @@ export function CustomPresetModal({
                 <div>
                   <span className="font-bold text-stone-900 block leading-tight">Everyone (Public)</span>
                   <p className="text-[10px] text-stone-500 mt-0.5 leading-tight">
-                    Saved in the Game Room library for all makerspace players & DMs.
+                    Saved in the Game Room library for all makerspace players &amp; DMs.
                   </p>
                 </div>
               </button>
@@ -869,23 +1246,51 @@ export function CustomPresetModal({
           </div>
 
           {/* Footer Actions */}
-          <div className="pt-3 border-t border-stone-100 flex items-center justify-end gap-3">
-            <button
-              type="button"
-              onClick={onClose}
-              disabled={isSubmitting}
-              className="px-4 py-2.5 rounded-xl border border-stone-200 font-bold text-stone-600 hover:bg-stone-100 transition-colors cursor-pointer"
-            >
-              Cancel
-            </button>
-            <button
-              type="submit"
-              disabled={isSubmitting || !name.trim()}
-              className="px-6 py-2.5 rounded-xl bg-[#344ea2] hover:bg-[#283c7e] disabled:opacity-50 text-white font-bold text-xs flex items-center gap-1.5 shadow-md transition-transform active:scale-95 cursor-pointer"
-            >
-              {isEditing ? <Pencil className="w-3.5 h-3.5 text-amber-300" /> : <Sparkles className="w-3.5 h-3.5 text-amber-300" />}
-              <span>{isSubmitting ? 'Saving Preset...' : isEditing ? 'Save Changes' : 'Save & Register Preset'}</span>
-            </button>
+          <div className="pt-3 border-t border-stone-100 flex items-center justify-between gap-3">
+            <div className="text-[11px] text-stone-500">
+              {submitStatus ? (
+                <span className="inline-flex items-center gap-1.5 text-[#344ea2] font-semibold">
+                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                  <span>{submitStatus}</span>
+                </span>
+              ) : stagedCount > 0 ? (
+                <span>
+                  Will upload <strong>{stagedCount}</strong> new art file{stagedCount > 1 ? 's' : ''} &amp; save preset.
+                </span>
+              ) : null}
+            </div>
+            <div className="flex items-center gap-3">
+              <button
+                type="button"
+                onClick={onClose}
+                disabled={isSubmitting}
+                className="px-4 py-2.5 rounded-xl border border-stone-200 font-bold text-stone-600 hover:bg-stone-100 transition-colors cursor-pointer disabled:opacity-50"
+              >
+                Cancel
+              </button>
+              <button
+                type="submit"
+                disabled={isSubmitting || !name.trim()}
+                className="px-6 py-2.5 rounded-xl bg-[#344ea2] hover:bg-[#283c7e] disabled:opacity-50 text-white font-bold text-xs flex items-center gap-1.5 shadow-md transition-transform active:scale-95 cursor-pointer"
+              >
+                {isSubmitting ? (
+                  <Loader2 className="w-3.5 h-3.5 animate-spin text-amber-300" />
+                ) : isEditing ? (
+                  <Pencil className="w-3.5 h-3.5 text-amber-300" />
+                ) : (
+                  <Sparkles className="w-3.5 h-3.5 text-amber-300" />
+                )}
+                <span>
+                  {isSubmitting
+                    ? submitStatus || 'Saving...'
+                    : stagedCount > 0
+                    ? `Upload ${stagedCount} & Save Preset`
+                    : isEditing
+                    ? 'Save Changes'
+                    : 'Save & Register Preset'}
+                </span>
+              </button>
+            </div>
           </div>
         </form>
       </div>

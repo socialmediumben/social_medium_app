@@ -1,4 +1,4 @@
-export const APP_VERSION = '5.17.0';
+export const APP_VERSION = '5.18.0';
 
 export interface ChangelogRelease {
   version: string;
@@ -8,6 +8,16 @@ export interface ChangelogRelease {
 }
 
 export const CHANGELOG: ChangelogRelease[] = [
+  {
+    version: '5.18.0',
+    date: '2026-12-27',
+    title: 'Game Room Inline Preset Art Uploads, Map Zoom/Pan & White Table Border',
+    changes: [
+      'Inline Art Upload in Custom Presets (/game-room): Upload custom artwork directly inside the Create/Edit Preset modal for Tabletop Battlemap, 53" Window TV, and Picture Frame all at once (click or drag-and-drop), with live previews, editable titles, parallel cloud uploads, and instant Media Library syncing.',
+      'Live Tabletop Map Zoom & Pan Controls: Added an interactive 16:9 drag-to-pan preview touchpad, directional nudge D-pad, zoom slider (50%–350%), quick zoom presets, and Fill/Fit toggle accessible both as a quick drawer from any remote tab and full-width in Screen Overrides.',
+      'Optional White Table Border for Character Sheets & Food: Toggle a clean bright white margin around projected tabletop maps (with adjustable width from Slim to Extra Wide) so players have dedicated space around the table perimeter for character sheets, dice trays, and snacks while keeping the 1" tactical grid calibrated inside the map area.',
+    ],
+  },
   {
     version: '5.17.0',
     date: '2026-12-27',
