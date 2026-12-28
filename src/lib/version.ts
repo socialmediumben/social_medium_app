@@ -1,4 +1,4 @@
-export const APP_VERSION = '5.20.0';
+export const APP_VERSION = '5.20.1';
 
 export interface ChangelogRelease {
   version: string;
@@ -8,6 +8,15 @@ export interface ChangelogRelease {
 }
 
 export const CHANGELOG: ChangelogRelease[] = [
+  {
+    version: '5.20.1',
+    date: '2026-12-28',
+    title: 'Game Room Custom Preset Cloud Re-Sync & Google Sheet Overlay Columns',
+    changes: [
+      'Automatic Cloud Re-Sync After Cold Restart (/game-room): Improved fetchGameRoomPresets() so locally cached custom presets automatically re-sync to the cloud backend and Google Sheets whenever the server returns an empty preset list after a cold start.',
+      'Google Apps Script v7.1 Schema Update: Added auto-migrating columns 18–22 (Show_Window_Mullions, Table_Grid_Enabled, Table_Grid_Shape, Table_Grid_Color, Table_White_Border) to Game_Room_Presets in google_apps_script.gs.',
+    ],
+  },
   {
     version: '5.20.0',
     date: '2026-12-27',

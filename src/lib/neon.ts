@@ -2692,7 +2692,7 @@ export async function fetchGameRoomPresets(
             const isOwner = cleanCard && (cachedItem.cardId === cleanCard || (normalizeNfcTapCard(cachedItem.cardId || '') === cleanCard));
             if (cachedItem.visibility === 'public' || isOwner || isDev) {
               presetMap.set(cachedItem.id, cachedItem);
-              if (isOwner || isDev) {
+              if (data.presets.length === 0 || isOwner || isDev) {
                 missingOnServer.push(cachedItem);
               }
             }
