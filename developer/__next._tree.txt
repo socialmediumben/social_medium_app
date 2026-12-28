@@ -4,4 +4,4 @@
 :HL["/_next/static/css/dbcc2724a9209475.css","style"]
 2:[["children",{"s":"__PAGE__","h":160}]]
 1:[["children",{"s":"developer","h":96,"c":"$Q2"}]]
-0:{"b":"oZPCZEf_FEXyYF8nnWtpk","t":{"t":{"s":"","h":80,"c":"$Q1"}}}
+0:{"b":"ecvj8X8LwK1vzABr9PlsD","t":{"t":{"s":"","h":80,"c":"$Q1"}}}
