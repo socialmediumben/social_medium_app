@@ -16,13 +16,12 @@ import {
   Sparkles,
 } from 'lucide-react';
 import { useDevMode } from '@/context/DevModeContext';
+import { useStaffData } from '@/context/StaffDataContext';
 import {
   StaffLeaderboardCategory,
   StaffLeaderboardEntry,
-  StaffStatsLeaderboard,
   StatsTimeframe,
 } from '@/lib/types';
-import { fetchStaffStatsLeaderboard } from '@/lib/member-stats';
 import { MemberStatsCard } from '@/components/MemberStatsCard';
 
 function formatCurrency(amount: number): string {
@@ -161,43 +160,29 @@ function LeaderboardPanel({
 
 export function StaffLeaderboardTab() {
   const { isStaffMode } = useDevMode();
+  const { leaderboard, statuses, refreshModule } = useStaffData();
   const [timeframe, setTimeframe] = useState<StatsTimeframe>('thisYear');
   const [selectedClubId, setSelectedClubId] = useState<string>('all');
-  const [leaderboard, setLeaderboard] = useState<StaffStatsLeaderboard | null>(null);
-  const [error, setError] = useState<string | null>(null);
-  const [isRefreshing, setIsRefreshing] = useState<boolean>(false);
   const [inspectMember, setInspectMember] = useState<StaffLeaderboardEntry | null>(null);
 
+  const lbStatus = statuses.leaderboard;
+  const error = lbStatus.error;
+  const isRefreshing = lbStatus.state === 'syncing' && Boolean(leaderboard);
   const isLoading = !leaderboard && !error;
 
-  const loadLeaderboard = useCallback(async (forceRefresh = false) => {
-    if (forceRefresh) setIsRefreshing(true);
-    setError(null);
-    const res = await fetchStaffStatsLeaderboard(forceRefresh);
-    if (res.success && res.data) {
-      setLeaderboard(res.data);
-    } else {
-      setError(res.error || 'Failed to load staff leaderboard.');
-    }
-    setIsRefreshing(false);
-  }, []);
+  const loadLeaderboard = useCallback(
+    async (forceRefresh = false) => {
+      await refreshModule('leaderboard', forceRefresh);
+    },
+    [refreshModule]
+  );
 
   useEffect(() => {
     if (!isStaffMode) return;
-    let active = true;
-    fetchStaffStatsLeaderboard(false).then((res) => {
-      if (!active) return;
-      if (res.success && res.data) {
-        setLeaderboard(res.data);
-        setError(null);
-      } else {
-        setError(res.error || 'Failed to load staff leaderboard.');
-      }
-    });
-    return () => {
-      active = false;
-    };
-  }, [isStaffMode]);
+    if (lbStatus.state === 'idle' && !leaderboard) {
+      refreshModule('leaderboard', false);
+    }
+  }, [isStaffMode, lbStatus.state, leaderboard, refreshModule]);
 
   if (!isStaffMode) {
     return null;

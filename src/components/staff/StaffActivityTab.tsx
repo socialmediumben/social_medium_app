@@ -22,14 +22,11 @@ import {
 } from 'lucide-react';
 import { useAuth } from '@/context/AuthContext';
 import { useDevMode } from '@/context/DevModeContext';
+import { useStaffData } from '@/context/StaffDataContext';
 import {
-  fetchActivityTypes,
-  fetchActivityStatuses,
-  fetchNeonSystemUsers,
   searchNeonAccounts,
   createNeonActivity,
 } from '@/lib/neon';
-import { NeonPropertyItem, NeonSystemUser } from '@/lib/types';
 
 interface MemberSearchResult {
   accountId: string;
@@ -49,12 +46,16 @@ const COMMON_PRESETS = [
 export function StaffActivityTab() {
   const { member, isLoading: isAuthLoading } = useAuth();
   const { canAccessStaff } = useDevMode();
+  const { activityMeta, statuses: syncStatuses, refreshModule } = useStaffData();
 
-  // Reference data
-  const [types, setTypes] = useState<NeonPropertyItem[]>([]);
-  const [statuses, setStatuses] = useState<NeonPropertyItem[]>([]);
-  const [systemUsers, setSystemUsers] = useState<NeonSystemUser[]>([]);
-  const [isLoadingRefData, setIsLoadingRefData] = useState(true);
+  // Reference data hydrated directly from StaffDataContext
+  const types = activityMeta.types;
+  const statuses = activityMeta.statuses;
+  const systemUsers = activityMeta.systemUsers;
+  const isLoadingRefData =
+    syncStatuses.activityMeta.state === 'syncing' &&
+    types.length === 0 &&
+    systemUsers.length === 0;
 
   // Form Fields
   const [subject, setSubject] = useState('');
@@ -84,48 +85,31 @@ export function StaffActivityTab() {
   const [submitError, setSubmitError] = useState<string | null>(null);
   const [createdActivityId, setCreatedActivityId] = useState<string | null>(null);
 
-  // Fetch types, statuses, and system users
+  // Ensure activity reference data is loaded and default assigned staff to logged-in staff member
   useEffect(() => {
-    let isMounted = true;
-    const loadRefData = async () => {
-      setIsLoadingRefData(true);
-      try {
-        const [t, s, u] = await Promise.all([
-          fetchActivityTypes(),
-          fetchActivityStatuses(),
-          fetchNeonSystemUsers(),
-        ]);
-        if (isMounted) {
-          setTypes(t);
-          setStatuses(s);
-          setSystemUsers(u);
+    if (syncStatuses.activityMeta.state === 'idle' && systemUsers.length === 0) {
+      refreshModule('activityMeta', false);
+    }
+  }, [syncStatuses.activityMeta.state, systemUsers.length, refreshModule]);
 
-          // Default assigned staff to the currently logged in staff member if matched
-          if (member?.firstName && member?.lastName) {
-            const first = member.firstName.toLowerCase();
-            const last = member.lastName.toLowerCase();
-            const matchedUser = u.find(
-              (usr) =>
-                usr.lastName?.toLowerCase() === last &&
-                (usr.firstName?.toLowerCase() === first || usr.name.toLowerCase().includes(first))
-            );
-            if (matchedUser) {
-              setSelectedStaffIds([matchedUser.id]);
-            }
-          }
-        }
-      } catch (err) {
-        console.error('Failed to load activity reference data:', err);
-      } finally {
-        if (isMounted) setIsLoadingRefData(false);
+  useEffect(() => {
+    if (selectedStaffIds.length > 0 || systemUsers.length === 0) return;
+    if (member?.firstName && member?.lastName) {
+      const first = member.firstName.toLowerCase();
+      const last = member.lastName.toLowerCase();
+      const matchedUser = systemUsers.find(
+        (usr) =>
+          usr.lastName?.toLowerCase() === last &&
+          (usr.firstName?.toLowerCase() === first || usr.name.toLowerCase().includes(first))
+      );
+      if (matchedUser) {
+        const timer = window.setTimeout(() => {
+          setSelectedStaffIds((prev) => (prev.length === 0 ? [matchedUser.id] : prev));
+        }, 0);
+        return () => window.clearTimeout(timer);
       }
-    };
-
-    loadRefData();
-    return () => {
-      isMounted = false;
-    };
-  }, [member]);
+    }
+  }, [member, systemUsers, selectedStaffIds.length]);
 
   // Toggle staff member selection
   const toggleStaffMember = (id: string) => {

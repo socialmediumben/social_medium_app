@@ -28,14 +28,12 @@ import {
 } from 'lucide-react';
 import {
   InvoiceMemberContext,
-  InvoiceMembershipTierOption,
-  InvoicePaymentConfig,
   InvoiceStatus,
   MemberProfile,
   StaffInvoiceRecord,
-  StaffInvoicesSummary,
 } from '@/lib/types';
-import { fetchRetentionReports, searchNeonAccounts } from '@/lib/neon';
+import { useStaffData } from '@/context/StaffDataContext';
+import { searchNeonAccounts } from '@/lib/neon';
 import {
   activateStaffInvoice,
   buildInvoicePaymentUrl,
@@ -43,9 +41,7 @@ import {
   computeCoverageEndDate,
   computeInvoiceTotals,
   createStaffInvoice,
-  fetchInvoiceCatalog,
   fetchInvoiceMemberContext,
-  fetchStaffInvoices,
   formatCents,
   formatInvoiceDate,
   voidStaffInvoice,
@@ -101,18 +97,44 @@ function statusBadgeConfig(status: InvoiceStatus): {
 }
 
 export function StaffInvoicesTab({ staffMember }: StaffInvoicesTabProps) {
-  // Catalog & Ledger data
-  const [tiers, setTiers] = useState<InvoiceMembershipTierOption[]>([]);
-  const [paymentConfig, setPaymentConfig] = useState<InvoicePaymentConfig | null>(null);
-  const [invoices, setInvoices] = useState<StaffInvoiceRecord[]>([]);
-  const [summary, setSummary] = useState<StaffInvoicesSummary | null>(null);
-  const [isLoadingData, setIsLoadingData] = useState(true);
-  const [isRefreshing, setIsRefreshing] = useState(false);
-  const [loadError, setLoadError] = useState<string | null>(null);
+  const {
+    invoices: sharedInvoices,
+    contacts: sharedContacts,
+    statuses: syncStatuses,
+    refreshModule,
+    updateInvoicesSlice,
+  } = useStaffData();
 
-  // Member Search & Beneficiary Context
-  const [directoryMembers, setDirectoryMembers] = useState<MemberSearchHit[]>([]);
-  const [isLoadingMembers, setIsLoadingMembers] = useState(true);
+  // Catalog & Ledger hydrated directly from StaffDataContext
+  const tiers = sharedInvoices.tiers;
+  const paymentConfig = sharedInvoices.paymentConfig;
+  const invoices = sharedInvoices.invoices;
+  const summary = sharedInvoices.summary;
+  const invoicesSyncState = syncStatuses.invoices.state;
+  const contactsSyncState = syncStatuses.contacts.state;
+  const isLoadingData =
+    (invoicesSyncState === 'idle' || invoicesSyncState === 'syncing') &&
+    invoices.length === 0 &&
+    tiers.length === 0;
+  const isRefreshing = invoicesSyncState === 'syncing' && (invoices.length > 0 || tiers.length > 0);
+  const loadError = syncStatuses.invoices.error;
+
+  // Member Search directory hydrated directly from shared Contacts slice (zero duplicate fetch!)
+  const directoryMembers = useMemo<MemberSearchHit[]>(
+    () =>
+      sharedContacts.participants.map((p) => ({
+        accountId: String(p.accountId),
+        name: p.name || `${p.firstName || ''} ${p.lastName || ''}`.trim() || `Account #${p.accountId}`,
+        preferredName: p.preferredName || '',
+        email: p.email || '',
+        membershipStatus: p.membershipStatus || '',
+      })),
+    [sharedContacts.participants]
+  );
+  const isLoadingMembers =
+    (contactsSyncState === 'idle' || contactsSyncState === 'syncing') &&
+    directoryMembers.length === 0;
+
   const [memberQuery, setMemberQuery] = useState('');
   const [isSearchingMembers, setIsSearchingMembers] = useState(false);
   const [liveSearchResults, setLiveSearchResults] = useState<MemberSearchHit[]>([]);
@@ -122,10 +144,14 @@ export function StaffInvoicesTab({ staffMember }: StaffInvoicesTabProps) {
   const [isLoadingContext, setIsLoadingContext] = useState(false);
 
   // Builder Form State
-  const [selectedTierKey, setSelectedTierKey] = useState('');
+  const [selectedTierKey, setSelectedTierKey] = useState(() => sharedInvoices.tiers[0]?.key || '');
   const [months, setMonths] = useState<number>(4);
   const [coverageStartDate, setCoverageStartDate] = useState<string>(() => getTodayLocalISO());
-  const [monthlyRateDollars, setMonthlyRateDollars] = useState<string>('75.00');
+  const [monthlyRateDollars, setMonthlyRateDollars] = useState<string>(() =>
+    sharedInvoices.tiers[0]
+      ? (sharedInvoices.tiers[0].defaultMonthlyPriceCents / 100).toFixed(2)
+      : '75.00'
+  );
   const [discountDollars, setDiscountDollars] = useState<string>('0.00');
   const [payerIsMember, setPayerIsMember] = useState<boolean>(false);
   const [payerName, setPayerName] = useState<string>('');
@@ -156,98 +182,37 @@ export function StaffInvoicesTab({ staffMember }: StaffInvoicesTabProps) {
   const [activateError, setActivateError] = useState<string | null>(null);
   const [voidingId, setVoidingId] = useState<string | null>(null);
 
-  const loadAll = useCallback(async (forceRefresh = false) => {
-    if (forceRefresh) {
-      setIsRefreshing(true);
-      setIsLoadingMembers(true);
-    }
-    setLoadError(null);
-    const [catRes, invRes, dirRes] = await Promise.all([
-      fetchInvoiceCatalog(forceRefresh),
-      fetchStaffInvoices(forceRefresh),
-      fetchRetentionReports(forceRefresh, true),
-    ]);
+  const loadAll = useCallback(
+    async (forceRefresh = true) => {
+      await Promise.all([
+        refreshModule('invoices', forceRefresh),
+        refreshModule('contacts', forceRefresh),
+      ]);
+    },
+    [refreshModule]
+  );
 
-    if (catRes.success) {
-      setTiers(catRes.tiers);
-      if (catRes.paymentConfig) setPaymentConfig(catRes.paymentConfig);
-      if (catRes.tiers.length > 0) {
-        setSelectedTierKey((prev) => {
-          if (prev && catRes.tiers.some((t) => t.key === prev)) return prev;
-          const defaultTier = catRes.tiers[0];
-          setMonthlyRateDollars((defaultTier.defaultMonthlyPriceCents / 100).toFixed(2));
-          return defaultTier.key;
-        });
-      }
-    }
-
-    if (invRes.success) {
-      setInvoices(invRes.invoices);
-      if (invRes.summary) setSummary(invRes.summary);
-      if (invRes.paymentConfig) setPaymentConfig(invRes.paymentConfig);
-    } else {
-      setLoadError(invRes.error || 'Failed to load invoices.');
-    }
-
-    if (dirRes.success && Array.isArray(dirRes.participants)) {
-      setDirectoryMembers(
-        dirRes.participants.map((p) => ({
-          accountId: String(p.accountId),
-          name: p.name || `${p.firstName || ''} ${p.lastName || ''}`.trim() || `Account #${p.accountId}`,
-          preferredName: p.preferredName || '',
-          email: p.email || '',
-          membershipStatus: p.membershipStatus || '',
-        }))
-      );
-    }
-
-    setIsLoadingMembers(false);
-    setIsLoadingData(false);
-    setIsRefreshing(false);
-  }, []);
-
+  // Ensure slices load if user landed directly on /staff?tab=invoices before Master Sync ran
   useEffect(() => {
-    let active = true;
-    Promise.all([
-      fetchInvoiceCatalog(false),
-      fetchStaffInvoices(false),
-      fetchRetentionReports(false, true),
-    ]).then(([catRes, invRes, dirRes]) => {
-      if (!active) return;
-      if (catRes.success) {
-        setTiers(catRes.tiers);
-        if (catRes.paymentConfig) setPaymentConfig(catRes.paymentConfig);
-        if (catRes.tiers.length > 0) {
-          const defaultTier = catRes.tiers[0];
-          setSelectedTierKey((prev) => prev || defaultTier.key);
-          setMonthlyRateDollars((defaultTier.defaultMonthlyPriceCents / 100).toFixed(2));
-        }
-      }
-      if (invRes.success) {
-        setInvoices(invRes.invoices);
-        if (invRes.summary) setSummary(invRes.summary);
-        if (invRes.paymentConfig) setPaymentConfig(invRes.paymentConfig);
-      } else {
-        setLoadError(invRes.error || 'Failed to load invoices.');
-      }
-      if (dirRes.success && Array.isArray(dirRes.participants)) {
-        setDirectoryMembers(
-          dirRes.participants.map((p) => ({
-            accountId: String(p.accountId),
-            name: p.name || `${p.firstName || ''} ${p.lastName || ''}`.trim() || `Account #${p.accountId}`,
-            preferredName: p.preferredName || '',
-            email: p.email || '',
-            membershipStatus: p.membershipStatus || '',
-          }))
-        );
-      }
-      setIsLoadingMembers(false);
-      setIsLoadingData(false);
-    });
-    return () => {
-      active = false;
-    };
-  }, []);
+    if (invoicesSyncState === 'idle' && tiers.length === 0) {
+      refreshModule('invoices', false);
+    }
+    if (contactsSyncState === 'idle' && directoryMembers.length === 0) {
+      refreshModule('contacts', false);
+    }
+  }, [invoicesSyncState, contactsSyncState, tiers.length, directoryMembers.length, refreshModule]);
+
+  // Once tiers arrive from Master Sync, initialize default tier selection if still blank
+  useEffect(() => {
+    if (!selectedTierKey && tiers.length > 0) {
+      const defaultTier = tiers[0];
+      const timer = window.setTimeout(() => {
+        setSelectedTierKey((prev) => prev || defaultTier.key);
+        setMonthlyRateDollars((defaultTier.defaultMonthlyPriceCents / 100).toFixed(2));
+      }, 0);
+      return () => window.clearTimeout(timer);
+    }
+  }, [selectedTierKey, tiers]);
 
   const selectedTier = useMemo(
     () => tiers.find((t) => t.key === selectedTierKey) || tiers[0] || null,
@@ -462,17 +427,18 @@ export function StaffInvoicesTab({ staffMember }: StaffInvoicesTabProps) {
     }
 
     const created = res.invoice;
-    setInvoices((prev) => [created, ...prev.filter((i) => i.id !== created.id)]);
-    setSummary((prev) =>
-      prev
+    updateInvoicesSlice((prev) => ({
+      ...prev,
+      invoices: [created, ...prev.invoices.filter((i) => i.id !== created.id)],
+      summary: prev.summary
         ? {
-            ...prev,
-            totalCount: prev.totalCount + 1,
-            unpaidCount: prev.unpaidCount + 1,
-            unpaidTotalCents: prev.unpaidTotalCents + created.totalCents,
+            ...prev.summary,
+            totalCount: prev.summary.totalCount + 1,
+            unpaidCount: prev.summary.unpaidCount + 1,
+            unpaidTotalCents: prev.summary.unpaidTotalCents + created.totalCents,
           }
-        : prev
-    );
+        : prev.summary,
+    }));
 
     // Immediately show the Share Link & Pre-Written Message modal
     openShareModal(created);
@@ -499,8 +465,12 @@ export function StaffInvoicesTab({ staffMember }: StaffInvoicesTabProps) {
     const res = await voidStaffInvoice(inv.id, `Voided by ${staffMember?.name || 'Staff'}`);
     setVoidingId(null);
     if (res.success && res.invoice) {
-      setInvoices((prev) => prev.map((i) => (i.id === inv.id ? res.invoice! : i)));
-      loadAll(true);
+      updateInvoicesSlice((prev) => ({
+        ...prev,
+        invoices: prev.invoices.map((i) => (i.id === inv.id ? res.invoice! : i)),
+        summary: null,
+      }));
+      refreshModule('invoices', true);
     } else {
       window.alert(res.error || 'Failed to void invoice.');
     }
@@ -530,9 +500,13 @@ export function StaffInvoicesTab({ staffMember }: StaffInvoicesTabProps) {
       setActivateError(res.error || 'Failed to activate membership in Neon CRM.');
       return;
     }
-    setInvoices((prev) => prev.map((i) => (i.id === activateTarget.id ? res.invoice! : i)));
+    updateInvoicesSlice((prev) => ({
+      ...prev,
+      invoices: prev.invoices.map((i) => (i.id === activateTarget.id ? res.invoice! : i)),
+      summary: null,
+    }));
     setActivateTarget(null);
-    loadAll(true);
+    refreshModule('invoices', true);
   };
 
   const filteredInvoices = useMemo(() => {

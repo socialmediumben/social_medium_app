@@ -34,6 +34,7 @@ import {
   WifiOff,
 } from 'lucide-react';
 import { useDevMode } from '@/context/DevModeContext';
+import { useStaffData } from '@/context/StaffDataContext';
 import {
   CLUB_CHART_PALETTE,
   DOW_KEYS,
@@ -42,7 +43,6 @@ import {
   DashboardActivity,
   DashboardEvent,
   DashboardPresetConfig,
-  DashboardStatusResponse,
   DateRangeFilter,
   EMPTY_DATE_FILTER,
   STAFF_CHART_PALETTE,
@@ -50,9 +50,7 @@ import {
   ToggleSeriesState,
   cycleSeriesState,
   extractStaffNames,
-  fetchDashboardActivities,
   fetchDashboardEvents,
-  fetchDashboardStatus,
   formatChartDateWithDOW,
   formatDateToMMDDYY,
   formatWeekLabel,
@@ -119,18 +117,35 @@ function getPriorityBadgeClasses(priority?: string): string {
 
 export function StaffDashboardTab() {
   const { setMode, isStaffMode, canAccessStaff } = useDevMode();
+  const { dashboard, statuses: syncStatuses, refreshModule } = useStaffData();
 
-  // Server status & data
-  const [statusState, setStatusState] = useState<'loading' | 'connected' | 'error' | 'unconfigured' | 'offline'>('loading');
-  const [statusData, setStatusData] = useState<DashboardStatusResponse | null>(null);
-  const [activities, setActivities] = useState<DashboardActivity[]>([]);
-  const [activitiesLoading, setActivitiesLoading] = useState(true);
-  const [activitiesError, setActivitiesError] = useState<string | null>(null);
-  const [events, setEvents] = useState<DashboardEvent[]>([]);
-  const [eventsLoading, setEventsLoading] = useState(true);
-  const [eventsError, setEventsError] = useState<string | null>(null);
-  const [lastSyncedAt, setLastSyncedAt] = useState<Date | null>(null);
+  // Shared server status & data from Master Sync (with local override only when a custom Events date range is applied)
+  const statusState = dashboard.statusState;
+  const statusData = dashboard.statusData;
+  const activities = dashboard.activities;
+  const activitiesError = dashboard.activitiesError;
+  const dashboardSyncState = syncStatuses.dashboard.state;
+  const activitiesLoading =
+    (dashboardSyncState === 'idle' || dashboardSyncState === 'syncing') &&
+    activities.length === 0 &&
+    !activitiesError;
+  const lastSyncedAt = useMemo(
+    () => (dashboard.lastSyncedAt ? new Date(dashboard.lastSyncedAt) : null),
+    [dashboard.lastSyncedAt]
+  );
+
+  const [filteredEventsOverride, setFilteredEventsOverride] = useState<DashboardEvent[] | null>(null);
+  const [filteredEventsLoading, setFilteredEventsLoading] = useState(false);
+  const [filteredEventsError, setFilteredEventsError] = useState<string | null>(null);
   const [isRefreshing, setIsRefreshing] = useState(false);
+
+  const events = filteredEventsOverride ?? dashboard.events;
+  const eventsError = filteredEventsError ?? dashboard.eventsError;
+  const eventsLoading =
+    filteredEventsLoading ||
+    ((dashboardSyncState === 'idle' || dashboardSyncState === 'syncing') &&
+      dashboard.events.length === 0 &&
+      !dashboard.eventsError);
 
   // Date range filters (draft + applied for responsive typing & explicit Apply)
   const [globalRange, setGlobalRange] = useState<DateRangeFilter>(EMPTY_DATE_FILTER);
@@ -181,108 +196,47 @@ export function StaffDashboardTab() {
   // ─── Data Fetchers ──────────────────────────────────────────────────────────
 
   const loadStatus = useCallback(async () => {
-    setStatusState('loading');
-    try {
-      const status = await fetchDashboardStatus();
-      setStatusData(status);
-      if (status.neonConfigured) {
-        setStatusState(status.apiConnectionValid ? 'connected' : 'error');
-      } else {
-        setStatusState('unconfigured');
-      }
-    } catch {
-      setStatusState('offline');
-    }
-  }, []);
+    await refreshModule('dashboard', true);
+  }, [refreshModule]);
 
-  const loadActivities = useCallback(async () => {
-    setActivitiesLoading(true);
-    setActivitiesError(null);
-    try {
-      const list = await fetchDashboardActivities();
-      setActivities(list);
-      setLastSyncedAt(new Date());
-    } catch (err) {
-      const msg = err instanceof Error ? err.message : 'Failed to load activities.';
-      setActivitiesError(msg);
-      notify(`Failed to load activities: ${msg}`, 'error');
-    } finally {
-      setActivitiesLoading(false);
+  const loadEvents = useCallback(async (range: DateRangeFilter, forceRefresh = false) => {
+    if (!range.after && !range.before) {
+      setFilteredEventsOverride(null);
+      setFilteredEventsError(null);
+      setFilteredEventsLoading(false);
+      return;
     }
-  }, [notify]);
-
-  const loadEvents = useCallback(async (range: DateRangeFilter) => {
-    setEventsLoading(true);
-    setEventsError(null);
+    setFilteredEventsLoading(true);
+    setFilteredEventsError(null);
     try {
-      const list = await fetchDashboardEvents(range.after || undefined, range.before || undefined);
-      setEvents(list);
+      const list = await fetchDashboardEvents(
+        range.after || undefined,
+        range.before || undefined,
+        forceRefresh
+      );
+      setFilteredEventsOverride(list);
     } catch (err) {
       const msg = err instanceof Error ? err.message : 'Failed to load events.';
-      setEventsError(msg);
+      setFilteredEventsError(msg);
     } finally {
-      setEventsLoading(false);
+      setFilteredEventsLoading(false);
     }
   }, []);
 
   useEffect(() => {
     if (!isStaffMode) return;
-    let active = true;
-
-    fetchDashboardStatus()
-      .then((status) => {
-        if (!active) return;
-        setStatusData(status);
-        if (status.neonConfigured) {
-          setStatusState(status.apiConnectionValid ? 'connected' : 'error');
-        } else {
-          setStatusState('unconfigured');
-        }
-      })
-      .catch(() => {
-        if (!active) return;
-        setStatusState('offline');
-      });
-
-    fetchDashboardActivities()
-      .then((list) => {
-        if (!active) return;
-        setActivities(list);
-        setLastSyncedAt(new Date());
-        setActivitiesError(null);
-        setActivitiesLoading(false);
-      })
-      .catch((err) => {
-        if (!active) return;
-        const msg = err instanceof Error ? err.message : 'Failed to load activities.';
-        setActivitiesError(msg);
-        setActivitiesLoading(false);
-        notify(`Failed to load activities: ${msg}`, 'error');
-      });
-
-    fetchDashboardEvents()
-      .then((list) => {
-        if (!active) return;
-        setEvents(list);
-        setEventsError(null);
-        setEventsLoading(false);
-      })
-      .catch((err) => {
-        if (!active) return;
-        const msg = err instanceof Error ? err.message : 'Failed to load events.';
-        setEventsError(msg);
-        setEventsLoading(false);
-      });
-
-    return () => {
-      active = false;
-    };
-  }, [isStaffMode, notify]);
+    if (dashboardSyncState === 'idle' && activities.length === 0) {
+      refreshModule('dashboard', false);
+    }
+  }, [isStaffMode, dashboardSyncState, activities.length, refreshModule]);
 
   const handleRefreshAll = async () => {
     setIsRefreshing(true);
     notify('Refreshing live Neon CRM data...', 'info');
-    await Promise.all([loadStatus(), loadActivities(), loadEvents(eventsRange)]);
+    await Promise.all([
+      refreshModule('dashboard', true),
+      eventsRange.after || eventsRange.before ? loadEvents(eventsRange, true) : Promise.resolve(),
+    ]);
     setIsRefreshing(false);
   };
 
@@ -2117,8 +2071,9 @@ export function StaffDashboardTab() {
         config={statusData?.config || null}
         onSaved={async () => {
           await loadStatus();
-          await loadActivities();
-          await loadEvents(eventsRange);
+          if (eventsRange.after || eventsRange.before) {
+            await loadEvents(eventsRange, true);
+          }
         }}
         onNotify={notify}
       />

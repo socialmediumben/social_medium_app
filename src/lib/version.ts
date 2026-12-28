@@ -1,4 +1,4 @@
-export const APP_VERSION = '5.16.1';
+export const APP_VERSION = '5.17.0';
 
 export interface ChangelogRelease {
   version: string;
@@ -8,6 +8,16 @@ export interface ChangelogRelease {
 }
 
 export const CHANGELOG: ChangelogRelease[] = [
+  {
+    version: '5.17.0',
+    date: '2026-12-27',
+    title: 'Staff Operations "Master Sync" & Instant Tab Switching',
+    changes: [
+      'Master Sync Bar & Shared Staff Data Store (/staff): Automatically syncs all 8 Staff Operations data modules in 3 rate-limit-safe waves (Contacts & Metadata → Dashboard, Invoices & Outreach → Highlights & Leaderboard) with a live progress indicator, per-module status breakdown popover, and a manual "Master Sync" force-refresh button.',
+      'Instant 0ms Tab Switching: All 9 Staff tabs (Dashboard, Highlights, Invoices, Retention, Outreach, Leaderboard, Contacts, Log Activity, and Cert Requests) now hydrate directly from the shared session store without losing state or re-fetching on tab switch.',
+      'Cross-Tab Sync & Backend Caching: Deduplicated 4 separate contacts fetches into 1 shared fetch, kept edits (participant updates, new contacts, invoices) synced across tabs immediately, and added 5-minute server caching + in-flight coalescing to Dashboard /api/activities and /api/events in neon_kiosk.',
+    ],
+  },
   {
     version: '5.16.1',
     date: '2026-12-27',

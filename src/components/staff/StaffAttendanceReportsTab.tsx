@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useState, useEffect, useMemo, useCallback } from 'react';
+import React, { useState, useEffect, useMemo, useCallback, useRef } from 'react';
 import {
   Flame,
   Calendar,
@@ -61,7 +61,6 @@ import {
   VerifiedStatus,
   MinorStatus,
   FunnelStage,
-  NeonSystemUser,
   RetentionParticipant,
   RetentionReportsSummary,
   RetentionUpdateInput,
@@ -80,6 +79,7 @@ import { CreateParticipantModal } from './CreateParticipantModal';
 import { RewardBuddyBucksModal } from './RewardBuddyBucksModal';
 import { GoogleVoiceHelperModal } from './GoogleVoiceHelperModal';
 import { MemberStatsCard } from '@/components/MemberStatsCard';
+import { useStaffData } from '@/context/StaffDataContext';
 import {
   toE164Phone,
   getGoogleVoiceTextUrl,
@@ -91,14 +91,11 @@ import {
 import {
   fetchRetentionReports,
   updateRetentionParticipant,
-  fetchNeonSystemUsers,
   fetchStaffRetentionTemplates,
   saveStaffRetentionTemplates,
   resetStaffRetentionTemplates,
   addSpecialInterestOption,
-  fetchOutreachEvents,
   fetchOutreachEventRegistrations,
-  fetchOutreachClubs,
   NEON_INTEREST_OPTIONS,
 } from '@/lib/neon';
 
@@ -518,14 +515,37 @@ export function StaffAttendanceReportsTab({
   const isOutreachMode = viewMode === 'outreach';
   const needsAllAccounts = isContactsMode || isOutreachMode;
 
-  const [participants, setParticipants] = useState<RetentionParticipant[]>([]);
-  const [summary, setSummary] = useState<RetentionReportsSummary | null>(null);
-  const [generatedAt, setGeneratedAt] = useState<string | null>(null);
-  const [isCached, setIsCached] = useState<boolean>(false);
-  const [missingFields, setMissingFields] = useState<string[]>([]);
-  const [isLoading, setIsLoading] = useState<boolean>(true);
-  const [isRefreshing, setIsRefreshing] = useState<boolean>(false);
-  const [loadError, setLoadError] = useState<string | null>(null);
+  const {
+    contacts: sharedContacts,
+    outreach: sharedOutreach,
+    activityMeta: sharedActivityMeta,
+    statuses: syncStatuses,
+    refreshModule,
+    updateContactsSlice,
+  } = useStaffData();
+
+  const contactsSyncStatus = syncStatuses.contacts;
+  const outreachSyncStatus = syncStatuses.outreach;
+
+  const participants = useMemo<RetentionParticipant[]>(() => {
+    const all = sharedContacts.participants || [];
+    if (needsAllAccounts) return all;
+    return all.filter(
+      (p) => p.bucket !== 'active' && p.bucket !== 'snoozed' && p.bucket !== 'nope'
+    );
+  }, [sharedContacts.participants, needsAllAccounts]);
+
+  const summary = sharedContacts.summary;
+  const generatedAt = sharedContacts.generatedAt;
+  const isCached = sharedContacts.cached;
+  const missingFields = sharedContacts.missingFields;
+  const loadError = contactsSyncStatus.error;
+  const isLoading =
+    (contactsSyncStatus.state === 'idle' || contactsSyncStatus.state === 'syncing') &&
+    sharedContacts.participants.length === 0 &&
+    !loadError;
+  const isRefreshing =
+    contactsSyncStatus.state === 'syncing' && sharedContacts.participants.length > 0;
 
   // Queue & Filter State
   const [activeQueue, setActiveQueue] = useState<QueueTab>('hot');
@@ -535,9 +555,11 @@ export function StaffAttendanceReportsTab({
   const [excludeNopeInOutreach, setExcludeNopeInOutreach] = useState<boolean>(true);
   const [isInterestDropdownOpen, setIsInterestDropdownOpen] = useState<boolean>(false);
   const [interestDropdownSearch, setInterestDropdownSearch] = useState<string>('');
-  // Unified Outreach Events Targeting State
-  const [outreachEvents, setOutreachEvents] = useState<OutreachEventOption[]>([]);
-  const [isLoadingOutreachEvents, setIsLoadingOutreachEvents] = useState<boolean>(false);
+  // Unified Outreach Events Targeting State (hydrated from StaffDataContext)
+  const outreachEvents = sharedOutreach.events;
+  const isLoadingOutreachEvents =
+    (outreachSyncStatus.state === 'idle' || outreachSyncStatus.state === 'syncing') &&
+    outreachEvents.length === 0;
   const [selectedOutreachEventIds, setSelectedOutreachEventIds] = useState<string[]>([]);
   const [eventMatchMode, setEventMatchMode] = useState<InterestMatchMode>('any');
   const [eventAttendanceFilter, setEventAttendanceFilter] = useState<'all' | 'attended' | 'not_attended'>('all');
@@ -548,10 +570,12 @@ export function StaffAttendanceReportsTab({
     Record<string, OutreachEventRegistrationsBucket>
   >({});
   const [isLoadingEventRegistrations, setIsLoadingEventRegistrations] = useState<boolean>(false);
-  // Club Report State (Outreach Reports -> Club Report)
-  const [outreachClubs, setOutreachClubs] = useState<OutreachClubBucket[]>([]);
-  const [isLoadingOutreachClubs, setIsLoadingOutreachClubs] = useState<boolean>(false);
-  const [outreachClubsError, setOutreachClubsError] = useState<string | null>(null);
+  // Club Report State (Outreach Reports -> Club Report, hydrated from StaffDataContext)
+  const outreachClubs = sharedOutreach.clubs;
+  const isLoadingOutreachClubs =
+    (outreachSyncStatus.state === 'idle' || outreachSyncStatus.state === 'syncing') &&
+    outreachClubs.length === 0;
+  const outreachClubsError = sharedOutreach.clubsError;
   const [selectedOutreachClubIds, setSelectedOutreachClubIds] = useState<string[]>([]);
   const [isClubDropdownOpen, setIsClubDropdownOpen] = useState<boolean>(false);
   const [clubDropdownSearch, setClubDropdownSearch] = useState<string>('');
@@ -586,9 +610,37 @@ export function StaffAttendanceReportsTab({
     useState<Record<PreviewFieldKey, boolean>>(DEFAULT_PREVIEW_FIELDS);
   const [isPreviewFieldsOpen, setIsPreviewFieldsOpen] = useState<boolean>(false);
 
-  // Live Neon Interests (Field 81) & Special Interests (Field 132) options
-  const [selfInterestOptions, setSelfInterestOptions] = useState<SpecialInterestOption[]>(NEON_INTEREST_OPTIONS);
-  const [specialInterestOptions, setSpecialInterestOptions] = useState<SpecialInterestOption[]>([]);
+  // Live Neon Interests (Field 81) & Special Interests (Field 132) options from StaffDataContext
+  const selfInterestOptions = useMemo<SpecialInterestOption[]>(() => {
+    const opts = sharedContacts.fieldMeta?.interests?.options;
+    return Array.isArray(opts) && opts.length > 0 ? opts : NEON_INTEREST_OPTIONS;
+  }, [sharedContacts.fieldMeta?.interests?.options]);
+  const [extraSpecialInterestOptions, setExtraSpecialInterestOptions] = useState<SpecialInterestOption[]>([]);
+  const specialInterestOptions = useMemo<SpecialInterestOption[]>(() => {
+    const base: SpecialInterestOption[] = Array.isArray(
+      sharedContacts.fieldMeta?.specialInterests?.options
+    )
+      ? sharedContacts.fieldMeta.specialInterests.options
+      : [];
+    if (extraSpecialInterestOptions.length === 0) return base;
+    const seen = new Set(base.map((o) => o.name.toLowerCase()));
+    const merged = [...base];
+    for (const opt of extraSpecialInterestOptions) {
+      if (!seen.has(opt.name.toLowerCase())) {
+        seen.add(opt.name.toLowerCase());
+        merged.push(opt);
+      }
+    }
+    return merged;
+  }, [sharedContacts.fieldMeta?.specialInterests?.options, extraSpecialInterestOptions]);
+  const setSpecialInterestOptions = useCallback(
+    (updater: SpecialInterestOption[] | ((prev: SpecialInterestOption[]) => SpecialInterestOption[])) => {
+      setExtraSpecialInterestOptions((prev) =>
+        typeof updater === 'function' ? updater(prev) : updater
+      );
+    },
+    []
+  );
   const [specialInterestsModal, setSpecialInterestsModal] = useState<{
     participant: RetentionParticipant;
     settingFunnelStage: boolean;
@@ -651,9 +703,20 @@ export function StaffAttendanceReportsTab({
   const [copiedState, setCopiedState] = useState<'message' | 'phone' | null>(null);
   const [isSubmittingDrawer, setIsSubmittingDrawer] = useState<boolean>(false);
 
-  // Staff System User ID resolution (for Neon activity attribution)
-  const [staffSystemUserId, setStaffSystemUserId] = useState<string | undefined>(undefined);
-  const [neonSystemUsers, setNeonSystemUsers] = useState<NeonSystemUser[]>([]);
+  // Staff System User ID resolution (hydrated from StaffDataContext activityMeta)
+  const neonSystemUsers = sharedActivityMeta.systemUsers;
+  const staffSystemUserId = useMemo<string | undefined>(() => {
+    if (!staffMember || neonSystemUsers.length === 0) return undefined;
+    const last = (staffMember.lastName || '').trim().toLowerCase();
+    const first = (staffMember.firstName || '').trim().toLowerCase();
+    const pref = (staffMember.preferredName || '').trim().toLowerCase();
+    const matched = neonSystemUsers.find(
+      (u) =>
+        u.lastName.toLowerCase() === last &&
+        (u.firstName.toLowerCase() === first || (pref && u.firstName.toLowerCase() === pref))
+    );
+    return matched?.id;
+  }, [staffMember, neonSystemUsers]);
 
   // Create New Participant Account Modal & Reward Buddy Bucks Modal state
   const [isCreateAccountModalOpen, setIsCreateAccountModalOpen] = useState<boolean>(false);
@@ -749,70 +812,10 @@ export function StaffAttendanceReportsTab({
     };
   }, [staffStorageId]);
 
-  // Resolve logged-in staff member's Neon System User ID
-  useEffect(() => {
-    if (!staffMember) return;
-    fetchNeonSystemUsers()
-      .then((users) => {
-        setNeonSystemUsers(users || []);
-        const last = (staffMember.lastName || '').trim().toLowerCase();
-        const first = (staffMember.firstName || '').trim().toLowerCase();
-        const pref = (staffMember.preferredName || '').trim().toLowerCase();
-        const matched = users.find(
-          (u) =>
-            u.lastName.toLowerCase() === last &&
-            (u.firstName.toLowerCase() === first || (pref && u.firstName.toLowerCase() === pref))
-        );
-        if (matched?.id) {
-          setStaffSystemUserId(matched.id);
-        }
-      })
-      .catch(() => {});
-  }, [staffMember]);
-
-  const loadReports = useCallback(async (forceRefresh = false) => {
-    if (forceRefresh) {
-      setIsRefreshing(true);
-    } else {
-      setIsLoading(true);
-    }
-    setLoadError(null);
-
-    try {
-      const res = await fetchRetentionReports(forceRefresh, needsAllAccounts);
-      if (!res.success) {
-        setLoadError(
-          res.error ||
-            (isContactsMode
-              ? 'Failed to load contacts.'
-              : isOutreachMode
-              ? 'Failed to load outreach reports.'
-              : 'Failed to load retention reports.')
-        );
-        return;
-      }
-
-      setParticipants(res.participants || []);
-      setSummary(res.summary || null);
-      setGeneratedAt(res.generatedAt || null);
-      setIsCached(Boolean(res.cached));
-      setMissingFields(res.missingFields || []);
-      if (Array.isArray(res.fieldMeta?.specialInterests?.options)) {
-        setSpecialInterestOptions(res.fieldMeta.specialInterests.options);
-      }
-      if (Array.isArray(res.fieldMeta?.interests?.options) && res.fieldMeta.interests.options.length > 0) {
-        setSelfInterestOptions(res.fieldMeta.interests.options);
-      }
-
-      // On initial load in Retention mode, if Hot Leads has 0 people, default smoothly to New or Month
-      if (!needsAllAccounts && !forceRefresh && res.summary && res.summary.counts.hot === 0) {
-        if ((res.summary.counts.new || 0) > 0) {
-          setActiveQueue((prev) => (prev === 'hot' ? 'new' : prev));
-        } else if (res.summary.counts.lmbnt > 0) {
-          setActiveQueue((prev) => (prev === 'hot' ? 'lmbnt' : prev));
-        }
-      }
-
+  // Ensure shared slices are hydrated if user landed directly on this tab before Master Sync ran
+  const loadReports = useCallback(
+    async (forceRefresh = false) => {
+      await refreshModule('contacts', forceRefresh);
       if (forceRefresh) {
         showToast(
           'success',
@@ -823,91 +826,64 @@ export function StaffAttendanceReportsTab({
             : 'Retention reports refreshed live from Neon One.'
         );
       }
-    } catch (err: any) {
-      setLoadError(
-        err?.message ||
-          (isContactsMode
-            ? 'Unexpected error loading contacts.'
-            : isOutreachMode
-            ? 'Unexpected error loading outreach reports.'
-            : 'Unexpected error loading retention reports.')
-      );
-    } finally {
-      setIsLoading(false);
-      setIsRefreshing(false);
-    }
-  }, [showToast, isContactsMode, isOutreachMode, needsAllAccounts]);
+    },
+    [refreshModule, showToast, isContactsMode, isOutreachMode]
+  );
 
   useEffect(() => {
-    loadReports(false);
-  }, [loadReports]);
+    if (contactsSyncStatus.state === 'idle' && sharedContacts.participants.length === 0) {
+      refreshModule('contacts', false);
+    }
+    if (syncStatuses.activityMeta.state === 'idle' && neonSystemUsers.length === 0) {
+      refreshModule('activityMeta', false);
+    }
+  }, [
+    contactsSyncStatus.state,
+    sharedContacts.participants.length,
+    syncStatuses.activityMeta.state,
+    neonSystemUsers.length,
+    refreshModule,
+  ]);
 
-  // Load Neon One events list when in Outreach Reports mode
+  // On initial load in Retention mode, if Hot Leads has 0 people, default smoothly to New or Month
+  const hasAutoSelectedQueueRef = useRef(false);
+  useEffect(() => {
+    if (needsAllAccounts || hasAutoSelectedQueueRef.current || !summary) return;
+    hasAutoSelectedQueueRef.current = true;
+    if (summary.counts.hot === 0) {
+      const nextQueue: QueueTab | null =
+        (summary.counts.new || 0) > 0 ? 'new' : summary.counts.lmbnt > 0 ? 'lmbnt' : null;
+      if (nextQueue) {
+        const timer = window.setTimeout(() => {
+          setActiveQueue((prev) => (prev === 'hot' ? nextQueue : prev));
+        }, 0);
+        return () => window.clearTimeout(timer);
+      }
+    }
+  }, [needsAllAccounts, summary]);
+
+  // Refresh Outreach Events / Clubs via shared StaffDataContext
   const loadOutreachEventsList = useCallback(
     async (forceRefresh = false) => {
       if (!isOutreachMode) return;
-      setIsLoadingOutreachEvents(true);
-      try {
-        const res = await fetchOutreachEvents(forceRefresh);
-        if (res.success) {
-          setOutreachEvents(res.events || []);
-        }
-      } finally {
-        setIsLoadingOutreachEvents(false);
-      }
+      await refreshModule('outreach', forceRefresh);
     },
-    [isOutreachMode]
+    [isOutreachMode, refreshModule]
   );
 
-  useEffect(() => {
-    if (isOutreachMode) {
-      loadOutreachEventsList(false);
-    }
-  }, [isOutreachMode, loadOutreachEventsList]);
-
-  const [hasLoadedOutreachClubs, setHasLoadedOutreachClubs] = useState<boolean>(false);
-
-  // Load Neon One clubs (check-ins + active club memberships) when in Outreach Reports mode
   const loadOutreachClubsList = useCallback(
     async (forceRefresh = false) => {
       if (!isOutreachMode) return;
-      setHasLoadedOutreachClubs(true);
-      setIsLoadingOutreachClubs(true);
-      setOutreachClubsError(null);
-      try {
-        const res = await fetchOutreachClubs(forceRefresh);
-        if (res.success) {
-          setOutreachClubs(res.clubs || []);
-        } else {
-          setOutreachClubsError(res.error || 'Failed to load club report data.');
-        }
-      } catch (err: any) {
-        setOutreachClubsError(err?.message || 'Unexpected error loading club report data.');
-      } finally {
-        setIsLoadingOutreachClubs(false);
-      }
+      await refreshModule('outreach', forceRefresh);
     },
-    [isOutreachMode]
+    [isOutreachMode, refreshModule]
   );
 
   useEffect(() => {
-    if (
-      isOutreachMode &&
-      activeOutreachReport === 'clubs' &&
-      !hasLoadedOutreachClubs &&
-      !isLoadingOutreachClubs &&
-      !outreachClubsError
-    ) {
-      loadOutreachClubsList(false);
+    if (isOutreachMode && outreachSyncStatus.state === 'idle' && outreachEvents.length === 0) {
+      refreshModule('outreach', false);
     }
-  }, [
-    isOutreachMode,
-    activeOutreachReport,
-    hasLoadedOutreachClubs,
-    isLoadingOutreachClubs,
-    outreachClubsError,
-    loadOutreachClubsList,
-  ]);
+  }, [isOutreachMode, outreachSyncStatus.state, outreachEvents.length, refreshModule]);
 
   // Lazily fetch registrations for any newly-selected Neon event IDs
   useEffect(() => {
@@ -1078,28 +1054,22 @@ export function StaffAttendanceReportsTab({
       updatedParticipant: RetentionParticipant | null | undefined,
       updatedSummary: RetentionReportsSummary | null | undefined
     ) => {
-      if (updatedSummary) {
-        setSummary(updatedSummary);
-      }
-      if (updatedParticipant) {
-        setParticipants((prev) => {
-          if (
-            !needsAllAccounts &&
-            (updatedParticipant.bucket === 'active' ||
-              updatedParticipant.bucket === 'snoozed' ||
-              updatedParticipant.bucket === 'nope')
-          ) {
-            return prev.filter((p) => p.accountId !== accountId);
-          }
-          const exists = prev.some((p) => p.accountId === accountId);
-          if (exists) {
-            return prev.map((p) => (p.accountId === accountId ? updatedParticipant : p));
-          }
-          return [updatedParticipant, ...prev];
-        });
-      }
+      updateContactsSlice((prev) => {
+        let nextParticipants = prev.participants;
+        if (updatedParticipant) {
+          const exists = prev.participants.some((p) => p.accountId === accountId);
+          nextParticipants = exists
+            ? prev.participants.map((p) => (p.accountId === accountId ? updatedParticipant : p))
+            : [updatedParticipant, ...prev.participants];
+        }
+        return {
+          ...prev,
+          participants: nextParticipants,
+          summary: updatedSummary || prev.summary,
+        };
+      });
     },
-    [needsAllAccounts]
+    [updateContactsSlice]
   );
 
   // Generic quick inline update handler
@@ -1309,8 +1279,13 @@ export function StaffAttendanceReportsTab({
   // Jump straight to any connected Buddy or Secret Bubble contact's Outreach drawer (loads from cached directory if not in current queue)
   const handleJumpToContact = useCallback(
     async (targetAccountId: string) => {
-      const existing = participantsById.get(targetAccountId);
+      const existing =
+        participantsById.get(targetAccountId) ||
+        sharedContacts.participants.find((c) => c.accountId === targetAccountId);
       if (existing) {
+        if (!participantsById.has(targetAccountId)) {
+          setExtraContactsById((prev) => ({ ...prev, [existing.accountId]: existing }));
+        }
         openDrawer(existing);
         return;
       }
@@ -1329,7 +1304,7 @@ export function StaffAttendanceReportsTab({
         showToast('error', `Failed to load contact #${targetAccountId}.`);
       }
     },
-    [participantsById, showToast]
+    [participantsById, sharedContacts.participants, showToast]
   );
 
   const handleSecretBubbleUpdated = useCallback(
@@ -1340,15 +1315,16 @@ export function StaffAttendanceReportsTab({
         secretBubble?: SecretBubbleConnection[];
       }>
     ) => {
-      setParticipants((prev) =>
-        prev.map((p) => {
+      updateContactsSlice((prev) => ({
+        ...prev,
+        participants: prev.participants.map((p) => {
           const match = updates.find((u) => u.accountId === p.accountId);
           if (!match) return p;
           if (match.participant) return match.participant;
           if (match.secretBubble) return { ...p, secretBubble: match.secretBubble };
           return p;
-        })
-      );
+        }),
+      }));
       setExtraContactsById((prev) => {
         const next = { ...prev };
         for (const u of updates) {
@@ -1361,7 +1337,7 @@ export function StaffAttendanceReportsTab({
         return next;
       });
     },
-    []
+    [updateContactsSlice]
   );
 
   // Clear row selection when switching retention queues or outreach report tabs
@@ -1385,34 +1361,22 @@ export function StaffAttendanceReportsTab({
       updatedList: RetentionParticipant[],
       updatedSummary: RetentionReportsSummary | null | undefined
     ) => {
-      if (updatedSummary) {
-        setSummary(updatedSummary);
-      }
-      if (updatedList.length > 0) {
-        const byId = new Map<string, RetentionParticipant>();
-        for (const item of updatedList) {
-          byId.set(item.accountId, item);
-        }
-        setParticipants((prev) => {
-          const next: RetentionParticipant[] = [];
-          for (const p of prev) {
-            const updated = byId.get(p.accountId);
-            if (!updated) {
-              next.push(p);
-              continue;
-            }
-            if (
-              !needsAllAccounts &&
-              (updated.bucket === 'active' ||
-                updated.bucket === 'snoozed' ||
-                updated.bucket === 'nope')
-            ) {
-              continue;
-            }
-            next.push(updated);
+      updateContactsSlice((prev) => {
+        let nextParticipants = prev.participants;
+        if (updatedList.length > 0) {
+          const byId = new Map<string, RetentionParticipant>();
+          for (const item of updatedList) {
+            byId.set(item.accountId, item);
           }
-          return next;
-        });
+          nextParticipants = prev.participants.map((p) => byId.get(p.accountId) || p);
+        }
+        return {
+          ...prev,
+          participants: nextParticipants,
+          summary: updatedSummary || prev.summary,
+        };
+      });
+      if (updatedList.length > 0) {
         setExtraContactsById((prev) => {
           const next = { ...prev };
           for (const item of updatedList) {
@@ -1426,7 +1390,7 @@ export function StaffAttendanceReportsTab({
       setSelectedAccountIds([]);
       setLastSelectedAccountId(null);
     },
-    [needsAllAccounts]
+    [updateContactsSlice]
   );
 
   // Open Personal Template Manager Modal
@@ -7053,13 +7017,14 @@ export function StaffAttendanceReportsTab({
           if (res.participant) {
             applyServerUpdate(res.accountId, res.participant, res.summary);
           } else {
-            setParticipants((prev) =>
-              prev.map((item) =>
+            updateContactsSlice((prev) => ({
+              ...prev,
+              participants: prev.participants.map((item) =>
                 item.accountId === res.accountId
                   ? { ...item, buddyBucks: res.newBalance }
                   : item
-              )
-            );
+              ),
+            }));
           }
           showToast(
             'success',

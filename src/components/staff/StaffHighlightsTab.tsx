@@ -26,13 +26,12 @@ import {
   Puzzle,
 } from 'lucide-react';
 import { useDevMode } from '@/context/DevModeContext';
+import { useStaffData } from '@/context/StaffDataContext';
 import {
   FailedTransactionCategory,
   FunnelStage,
   MembershipChangeType,
-  StaffHighlightsData,
 } from '@/lib/types';
-import { fetchStaffHighlights } from '@/lib/neon';
 import {
   getGoogleVoiceAccountIndex,
   getGoogleVoiceCallUrl,
@@ -140,10 +139,12 @@ function failedCategoryBadge(category: FailedTransactionCategory): { label: stri
 
 export function StaffHighlightsTab() {
   const { isStaffMode } = useDevMode();
+  const { highlights, statuses, refreshModule } = useStaffData();
 
-  const [data, setData] = useState<StaffHighlightsData | null>(null);
-  const [error, setError] = useState<string | null>(null);
-  const [isRefreshing, setIsRefreshing] = useState(false);
+  const data = highlights;
+  const highlightsStatus = statuses.highlights;
+  const error = highlightsStatus.error;
+  const isRefreshing = highlightsStatus.state === 'syncing' && Boolean(data);
 
   // Global Timeframe & Search
   const [timeframe, setTimeframe] = useState<TimeframePreset>('30d');
@@ -182,34 +183,20 @@ export function StaffHighlightsTab() {
 
   const isLoading = !data && !error;
 
-  const loadHighlights = useCallback(async (forceRefresh = false) => {
-    if (forceRefresh) setIsRefreshing(true);
-    setError(null);
-    const res = await fetchStaffHighlights(forceRefresh);
-    if (res.success && res.data) {
-      setData(res.data);
-    } else {
-      setError(res.error || 'Failed to load Staff Highlights.');
-    }
-    setIsRefreshing(false);
-  }, []);
+  const loadHighlights = useCallback(
+    async (forceRefresh = false) => {
+      await refreshModule('highlights', forceRefresh);
+    },
+    [refreshModule]
+  );
 
+  // If highlights haven't started syncing yet (e.g., user jumped straight here), ensure a load runs
   useEffect(() => {
     if (!isStaffMode) return;
-    let active = true;
-    fetchStaffHighlights(false).then((res) => {
-      if (!active) return;
-      if (res.success && res.data) {
-        setData(res.data);
-        setError(null);
-      } else {
-        setError(res.error || 'Failed to load Staff Highlights.');
-      }
-    });
-    return () => {
-      active = false;
-    };
-  }, [isStaffMode]);
+    if (highlightsStatus.state === 'idle' && !data) {
+      refreshModule('highlights', false);
+    }
+  }, [isStaffMode, highlightsStatus.state, data, refreshModule]);
 
   // Effective date range
   const dateBounds = useMemo(() => {

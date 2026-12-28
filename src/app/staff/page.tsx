@@ -25,12 +25,30 @@ import { StaffCertificationRequestsTab } from '@/components/staff/StaffCertifica
 import { StaffAttendanceReportsTab } from '@/components/staff/StaffAttendanceReportsTab';
 import { StaffLeaderboardTab } from '@/components/staff/StaffLeaderboardTab';
 import { StaffInvoicesTab } from '@/components/staff/StaffInvoicesTab';
+import { MasterSyncBar } from '@/components/staff/MasterSyncBar';
+import {
+  StaffDataProvider,
+  StaffSyncModuleKey,
+  useStaffData,
+} from '@/context/StaffDataContext';
 import {
   getPendingCertificationRequestsCount,
   refreshCertificationRequests,
 } from '@/lib/certifications';
 
 type StaffTabKey = 'dashboard' | 'highlights' | 'invoices' | 'retention' | 'outreach' | 'leaderboard' | 'contacts' | 'activity' | 'cert-requests';
+
+const TAB_SYNC_MODULE: Record<StaffTabKey, StaffSyncModuleKey> = {
+  dashboard: 'dashboard',
+  highlights: 'highlights',
+  invoices: 'invoices',
+  retention: 'contacts',
+  outreach: 'outreach',
+  leaderboard: 'leaderboard',
+  contacts: 'contacts',
+  activity: 'activityMeta',
+  'cert-requests': 'certRequests',
+};
 
 function resolveTabParam(param: string | null): StaffTabKey {
   if (param === 'highlights') return 'highlights';
@@ -49,11 +67,35 @@ function StaffPageContent() {
   const router = useRouter();
   const { isStaffMode, canAccessStaff, setMode } = useDevMode();
   const { member, isSandboxMode } = useAuth();
+  const { statuses } = useStaffData();
 
   const tabParam = searchParams.get('tab');
   const [activeTab, setActiveTab] = useState<StaffTabKey>(() => resolveTabParam(tabParam));
 
   const [pendingCertCount, setPendingCertCount] = useState<number>(0);
+
+  const renderTabSyncDot = (tab: StaffTabKey, isActive: boolean) => {
+    const st = statuses[TAB_SYNC_MODULE[tab]]?.state;
+    if (st === 'syncing') {
+      return (
+        <span
+          className={`w-1.5 h-1.5 rounded-full animate-pulse ${
+            isActive ? 'bg-white/90' : 'bg-indigo-500'
+          }`}
+          title="Syncing..."
+        />
+      );
+    }
+    if (st === 'error') {
+      return (
+        <span
+          className="w-1.5 h-1.5 rounded-full bg-rose-500"
+          title="Sync error — open Master Sync to retry"
+        />
+      );
+    }
+    return null;
+  };
 
   useEffect(() => {
     if (tabParam) {
@@ -127,42 +169,48 @@ function StaffPageContent() {
   return (
     <div className="space-y-6">
       {/* Header & Sub-Module Pill Switcher */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-b border-stone-200 pb-4">
-        <div>
-          <div className="flex items-center gap-2">
-            <span className="w-8 h-8 rounded-xl bg-indigo-500/15 text-indigo-700 flex items-center justify-center font-bold">
-              <Shield className="w-4 h-4" />
-            </span>
-            <h1 className="font-fredoka text-2xl sm:text-3xl font-bold text-stone-900">
-              Staff Operations
-            </h1>
-            <span className="px-2 py-0.5 rounded-full bg-indigo-100 text-indigo-800 text-[10px] font-mono font-bold uppercase tracking-wider">
-              Staff Portal
-            </span>
+      <div className="space-y-4 border-b border-stone-200 pb-4">
+        <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
+          <div>
+            <div className="flex items-center gap-2 flex-wrap">
+              <span className="w-8 h-8 rounded-xl bg-indigo-500/15 text-indigo-700 flex items-center justify-center font-bold">
+                <Shield className="w-4 h-4" />
+              </span>
+              <h1 className="font-fredoka text-2xl sm:text-3xl font-bold text-stone-900">
+                Staff Operations
+              </h1>
+              <span className="px-2 py-0.5 rounded-full bg-indigo-100 text-indigo-800 text-[10px] font-mono font-bold uppercase tracking-wider">
+                Staff Portal
+              </span>
+            </div>
+            <p className="text-stone-600 text-xs sm:text-sm mt-1">
+              {activeTab === 'dashboard'
+                ? 'View live event attendance, check-in trends, and member activity ledger.'
+                : activeTab === 'highlights'
+                ? 'Track membership changes (new, Club ↔ Full upgrades/downgrades, cancellations), Funnel Stage transitions, and failed transactions.'
+                : activeTab === 'invoices'
+                ? 'Create multi-month membership invoices with payable links for parents, sponsors, or members—crediting the member directly in Neon CRM.'
+                : activeTab === 'retention'
+                ? 'Work through rolling check-in retention queues, track Hot/Cold leads, and reach out via Google Voice.'
+                : activeTab === 'outreach'
+                ? 'Find community members by Neon Event sign-ups, Interests & Special Interests, or run the grouped Club Report.'
+                : activeTab === 'leaderboard'
+                ? 'Staff-only Top 10 rankings across donations, events, space visits, clubs, and volunteer hours.'
+                : activeTab === 'contacts'
+                ? 'Browse every Neon One contact, create new participant accounts on tours, reward Buddy Bucks, and reach out via Google Voice.'
+                : activeTab === 'activity'
+                ? 'Log safety walkthroughs, tool certifications, incident reports, and member notes.'
+                : 'Review, accept, or decline makerspace tool and machine certification requests.'}
+            </p>
           </div>
-          <p className="text-stone-600 text-xs sm:text-sm mt-1">
-            {activeTab === 'dashboard'
-              ? 'View live event attendance, check-in trends, and member activity ledger.'
-              : activeTab === 'highlights'
-              ? 'Track membership changes (new, Club ↔ Full upgrades/downgrades, cancellations), Funnel Stage transitions, and failed transactions.'
-              : activeTab === 'invoices'
-              ? 'Create multi-month membership invoices with payable links for parents, sponsors, or members—crediting the member directly in Neon CRM.'
-              : activeTab === 'retention'
-              ? 'Work through rolling check-in retention queues, track Hot/Cold leads, and reach out via Google Voice.'
-              : activeTab === 'outreach'
-              ? 'Find community members by Neon Event sign-ups, Interests & Special Interests, or run the grouped Club Report.'
-              : activeTab === 'leaderboard'
-              ? 'Staff-only Top 10 rankings across donations, events, space visits, clubs, and volunteer hours.'
-              : activeTab === 'contacts'
-              ? 'Browse every Neon One contact, create new participant accounts on tours, reward Buddy Bucks, and reach out via Google Voice.'
-              : activeTab === 'activity'
-              ? 'Log safety walkthroughs, tool certifications, incident reports, and member notes.'
-              : 'Review, accept, or decline makerspace tool and machine certification requests.'}
-          </p>
+
+          <div className="shrink-0 self-start lg:self-center">
+            <MasterSyncBar />
+          </div>
         </div>
 
         {/* Sub-Module Switcher */}
-        <div className="flex items-center gap-1.5 p-1 bg-stone-100 rounded-2xl border border-stone-200 self-start sm:self-auto shrink-0 shadow-xs flex-wrap">
+        <div className="flex items-center gap-1.5 p-1 bg-stone-100 rounded-2xl border border-stone-200 self-start shadow-xs flex-wrap">
           <button
             type="button"
             onClick={() => handleTabChange('dashboard')}
@@ -174,6 +222,7 @@ function StaffPageContent() {
           >
             <BarChart3 className="w-4 h-4 text-indigo-600" />
             <span>Dashboard</span>
+            {renderTabSyncDot('dashboard', activeTab === 'dashboard')}
           </button>
 
           <button
@@ -187,6 +236,7 @@ function StaffPageContent() {
           >
             <Sparkles className={`w-4 h-4 ${activeTab === 'highlights' ? 'text-sky-200' : 'text-sky-600'}`} />
             <span>Highlights</span>
+            {renderTabSyncDot('highlights', activeTab === 'highlights')}
           </button>
 
           <button
@@ -200,6 +250,7 @@ function StaffPageContent() {
           >
             <Receipt className={`w-4 h-4 ${activeTab === 'invoices' ? 'text-emerald-100' : 'text-emerald-600'}`} />
             <span>Invoices</span>
+            {renderTabSyncDot('invoices', activeTab === 'invoices')}
           </button>
 
           <button
@@ -213,6 +264,7 @@ function StaffPageContent() {
           >
             <Flame className={`w-4 h-4 ${activeTab === 'retention' ? 'text-amber-300' : 'text-rose-500'}`} />
             <span>Retention Reports</span>
+            {renderTabSyncDot('retention', activeTab === 'retention')}
           </button>
 
           <button
@@ -226,6 +278,7 @@ function StaffPageContent() {
           >
             <Megaphone className={`w-4 h-4 ${activeTab === 'outreach' ? 'text-violet-200' : 'text-violet-600'}`} />
             <span>Outreach Reports</span>
+            {renderTabSyncDot('outreach', activeTab === 'outreach')}
           </button>
 
           <button
@@ -239,6 +292,7 @@ function StaffPageContent() {
           >
             <Trophy className={`w-4 h-4 ${activeTab === 'leaderboard' ? 'text-stone-950' : 'text-amber-600'}`} />
             <span>Leaderboard</span>
+            {renderTabSyncDot('leaderboard', activeTab === 'leaderboard')}
           </button>
 
           <button
@@ -252,6 +306,7 @@ function StaffPageContent() {
           >
             <Contact className={`w-4 h-4 ${activeTab === 'contacts' ? 'text-teal-100' : 'text-teal-600'}`} />
             <span>Contacts</span>
+            {renderTabSyncDot('contacts', activeTab === 'contacts')}
           </button>
 
           <button
@@ -265,6 +320,7 @@ function StaffPageContent() {
           >
             <ClipboardList className="w-4 h-4" />
             <span>Log Activity</span>
+            {renderTabSyncDot('activity', activeTab === 'activity')}
           </button>
 
           <button
@@ -314,7 +370,9 @@ function StaffPageContent() {
 export default function StaffPage() {
   return (
     <Suspense fallback={<div className="py-20 text-center text-stone-500 font-mono text-sm">Loading Staff Module...</div>}>
-      <StaffPageContent />
+      <StaffDataProvider>
+        <StaffPageContent />
+      </StaffDataProvider>
     </Suspense>
   );
 }

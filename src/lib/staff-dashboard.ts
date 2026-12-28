@@ -554,11 +554,12 @@ export async function fetchDashboardStatus(): Promise<DashboardStatusResponse> {
   return parseJsonSafe(res);
 }
 
-export async function fetchDashboardActivities(): Promise<DashboardActivity[]> {
-  const res = await fetch(`${NEON_PROXY_URL}/api/activities`);
+export async function fetchDashboardActivities(forceRefresh = false): Promise<DashboardActivity[]> {
+  const url = `${NEON_PROXY_URL}/api/activities${forceRefresh ? '?refresh=true' : ''}`;
+  const res = await fetch(url, { cache: 'no-store' });
   const data = await parseJsonSafe(res);
   const raw: DashboardActivity[] = Array.isArray(data.searchResults) ? data.searchResults : [];
-  // Exclude Store Self-Checkout and automated Funnel Stage Change audit logs
+  // Exclude Store Self-Checkout, automated Funnel Stage Change, and SM Invoice audit logs
   const cleaned = raw.filter((a) => {
     const subj = (a['Activity Subject'] || '').trim().toLowerCase();
     return (
@@ -576,13 +577,18 @@ export async function fetchDashboardActivities(): Promise<DashboardActivity[]> {
   return cleaned;
 }
 
-export async function fetchDashboardEvents(after?: string, before?: string): Promise<DashboardEvent[]> {
+export async function fetchDashboardEvents(
+  after?: string,
+  before?: string,
+  forceRefresh = false
+): Promise<DashboardEvent[]> {
   const params = new URLSearchParams();
   if (after) params.set('after', after);
   if (before) params.set('before', before);
+  if (forceRefresh) params.set('refresh', 'true');
   const qs = params.toString();
   const url = `${NEON_PROXY_URL}/api/events${qs ? `?${qs}` : ''}`;
-  const res = await fetch(url);
+  const res = await fetch(url, { cache: 'no-store' });
   const data = await parseJsonSafe(res);
   const events: DashboardEvent[] = Array.isArray(data.events) ? data.events : [];
   events.sort((a, b) => {
