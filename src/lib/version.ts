@@ -1,4 +1,4 @@
-export const APP_VERSION = '5.18.0';
+export const APP_VERSION = '5.19.0';
 
 export interface ChangelogRelease {
   version: string;
@@ -8,6 +8,16 @@ export interface ChangelogRelease {
 }
 
 export const CHANGELOG: ChangelogRelease[] = [
+  {
+    version: '5.19.0',
+    date: '2026-12-27',
+    title: 'Game Room Custom Preset Color Wheel & Live Light Preview',
+    changes: [
+      'Full-Spectrum HSV Lighting Color Wheel (/game-room): Replaced the limited 7-color palette in the Create/Edit Preset modal with an interactive drag-to-pick Color Wheel, exact HEX code input, native OS color picker, automatic mood naming, and expanded quick-pick swatches.',
+      'Live "Preview Lights" & Restore Controls: Test your chosen color and brightness directly on the physical Game Room smart lights before saving the preset (with a simulated room-glow preview when offline and a 1-click "Restore" button to revert to the previous scene lights).',
+      'Direct Custom Preset Lighting Dispatch: Activating a saved custom preset now dispatches its exact custom color and brightness directly to the local Game Room controller via WebSocket and /api/lighting.',
+    ],
+  },
   {
     version: '5.18.0',
     date: '2026-12-27',

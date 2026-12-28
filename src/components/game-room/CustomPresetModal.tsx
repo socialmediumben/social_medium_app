@@ -17,6 +17,9 @@ import {
   Film,
   Loader2,
   Trash2,
+  Lightbulb,
+  RotateCcw,
+  Pipette,
 } from 'lucide-react';
 import { GameRoomPreset, GameRoomMediaItem } from '@/lib/types';
 import { saveGameRoomPreset, uploadGameRoomMedia, normalizeNfcTapCard } from '@/lib/neon';
@@ -25,6 +28,11 @@ import {
   formatFileSize,
   cleanMediaTitleFromFilename,
 } from '@/lib/gameroom-media';
+import {
+  LightingColorWheel,
+  describeLightColorName,
+  normalizeHex,
+} from '@/components/game-room/LightingColorWheel';
 
 export interface CustomPresetModalProps {
   isOpen: boolean;
@@ -35,6 +43,14 @@ export interface CustomPresetModalProps {
   cardId?: string | null;
   userName?: string | null;
   presetToEdit?: GameRoomPreset | null;
+  serverUrl?: string;
+  wsRef?: React.MutableRefObject<WebSocket | null>;
+  isConnected?: boolean;
+  currentRoomLighting?: {
+    power: boolean;
+    brightness: number;
+    color: string;
+  };
 }
 
 type ScreenSlot = 'table' | 'window' | 'frame';
@@ -49,11 +65,12 @@ interface StagedUpload {
 
 const QUICK_COLORS = [
   { name: 'Warm Amber', hex: '#f59e0b', tag: 'Candlelight' },
+  { name: 'Forest Green', hex: '#22c55e', tag: 'Canopy' },
   { name: 'Arcane Blue', hex: '#38bdf8', tag: 'Electric Blue' },
-  { name: 'Eerie Emerald', hex: '#10b981', tag: 'Toxic Glow' },
   { name: 'Crimson Dragon', hex: '#ef4444', tag: 'Dragon Flame' },
   { name: 'Mystic Purple', hex: '#a855f7', tag: 'Void Magic' },
   { name: 'Fire Hearth', hex: '#f16622', tag: 'Tavern Glow' },
+  { name: 'Warm White', hex: '#fff4d6', tag: 'Daylight' },
   { name: 'Cold Moonlight', hex: '#94a3b8', tag: 'Dim Fog' },
 ];
 
@@ -192,6 +209,10 @@ function CustomPresetModalInner({
   cardId,
   userName,
   presetToEdit = null,
+  serverUrl,
+  wsRef,
+  isConnected = false,
+  currentRoomLighting,
 }: CustomPresetModalProps) {
   const isEditing = Boolean(presetToEdit && presetToEdit.id);
 
@@ -227,8 +248,16 @@ function CustomPresetModalInner({
   const [tag, setTag] = useState(() => presetToEdit?.tag || 'Combat');
   const [description, setDescription] = useState(() => presetToEdit?.description || '');
   const [lightingHex, setLightingHex] = useState(() => presetToEdit?.lightingHex || '#f59e0b');
+  const [hexInput, setHexInput] = useState(() => presetToEdit?.lightingHex || '#f59e0b');
   const [lightingName, setLightingName] = useState(() => presetToEdit?.lightingName || 'Warm Amber (Candlelight)');
   const [brightness, setBrightness] = useState(() => presetToEdit?.brightness ?? 85);
+  const [isPreviewingLights, setIsPreviewingLights] = useState(false);
+  const [hasPreviewedLights, setHasPreviewedLights] = useState(false);
+  const [lightPreviewFeedback, setLightPreviewFeedback] = useState<{
+    type: 'success' | 'info' | 'error';
+    text: string;
+  } | null>(null);
+  const nativeColorInputRef = useRef<HTMLInputElement | null>(null);
 
   // Displays State
   const initialTable = resolveInitialScreenSelection('table', presetToEdit, mediaItems, customTableMaps);
@@ -276,6 +305,109 @@ function CustomPresetModalInner({
       stagedUrlsRef.current = [];
     };
   }, []);
+
+  // Lighting Color & Live Preview Handlers
+  const applySelectedLightColor = (nextHex: string, nextName?: string) => {
+    const clean = normalizeHex(nextHex) || nextHex;
+    setLightingHex(clean);
+    setHexInput(clean);
+    setLightingName(nextName || describeLightColorName(clean));
+  };
+
+  const handleHexInputChange = (raw: string) => {
+    setHexInput(raw);
+    const normalized = normalizeHex(raw);
+    if (normalized) {
+      setLightingHex(normalized);
+      setLightingName(describeLightColorName(normalized));
+    }
+  };
+
+  const dispatchLightingCommand = async (payload: {
+    power: boolean;
+    brightness: number;
+    color: string;
+  }): Promise<{ ok: boolean; via: 'live' | 'offline'; detail?: string }> => {
+    let sentWs = false;
+    const ws = wsRef?.current;
+    if (ws && ws.readyState === WebSocket.OPEN) {
+      try {
+        ws.send(JSON.stringify({ action: 'SET_LIGHTS', lighting: payload }));
+        sentWs = true;
+      } catch {
+        // fall through to HTTP
+      }
+    }
+
+    if (serverUrl) {
+      try {
+        const controller = new AbortController();
+        const timeoutId = setTimeout(() => controller.abort(), 3500);
+        const res = await fetch(`${serverUrl}/api/lighting`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(payload),
+          signal: controller.signal,
+        });
+        clearTimeout(timeoutId);
+        if (res.ok) {
+          return { ok: true, via: 'live' };
+        }
+        return {
+          ok: sentWs,
+          via: sentWs ? 'live' : 'offline',
+          detail: `Controller returned HTTP ${res.status}`,
+        };
+      } catch {
+        return {
+          ok: sentWs,
+          via: sentWs ? 'live' : 'offline',
+          detail: 'Could not reach Game Room Wi-Fi controller',
+        };
+      }
+    }
+
+    return { ok: sentWs, via: sentWs ? 'live' : 'offline' };
+  };
+
+  const handlePreviewLights = async () => {
+    setIsPreviewingLights(true);
+    setLightPreviewFeedback(null);
+
+    const result = await dispatchLightingCommand({
+      power: true,
+      brightness,
+      color: lightingHex,
+    });
+
+    setIsPreviewingLights(false);
+    if (result.ok) {
+      setHasPreviewedLights(true);
+      setLightPreviewFeedback({
+        type: 'success',
+        text: `Room lights updated to ${lightingName} (${lightingHex.toUpperCase()}) at ${brightness}%!`,
+      });
+    } else {
+      setLightPreviewFeedback({
+        type: 'info',
+        text: 'Not connected to Makerspace Wi-Fi — showing simulated room glow preview.',
+      });
+    }
+  };
+
+  const handleRestoreLights = async () => {
+    if (!currentRoomLighting) return;
+    setIsPreviewingLights(true);
+    const result = await dispatchLightingCommand(currentRoomLighting);
+    setIsPreviewingLights(false);
+    setHasPreviewedLights(false);
+    if (result.ok) {
+      setLightPreviewFeedback({
+        type: 'info',
+        text: 'Restored room lights to previous active scene.',
+      });
+    }
+  };
 
   // Stage an inline art upload for a given screen slot
   const handleStageFile = (slot: ScreenSlot, file: File | null | undefined) => {
@@ -729,8 +861,8 @@ function CustomPresetModalInner({
           </div>
 
           {/* 2. Chamber Lighting & Atmosphere */}
-          <div className="p-4 rounded-2xl bg-amber-50/50 border border-amber-200/80 space-y-3">
-            <div className="flex items-center justify-between">
+          <div className="p-4 rounded-2xl bg-amber-50/50 border border-amber-200/80 space-y-4">
+            <div className="flex items-center justify-between gap-2 flex-wrap">
               <span className="font-bold text-amber-950 flex items-center gap-1.5 uppercase tracking-wider">
                 <Sliders className="w-3.5 h-3.5 text-amber-600" />
                 <span>Smart Chamber Lighting</span>
@@ -740,55 +872,202 @@ function CustomPresetModalInner({
                   className="w-4 h-4 rounded-full border border-white shadow-xs inline-block"
                   style={{ backgroundColor: lightingHex }}
                 />
-                <span className="text-[11px] font-mono font-bold text-stone-600">{lightingHex}</span>
+                <span className="text-[11px] font-semibold text-stone-700">{lightingName}</span>
+                <span className="text-[11px] font-mono font-bold text-stone-500">
+                  {lightingHex.toUpperCase()}
+                </span>
               </div>
             </div>
 
-            {/* Quick Color Swatches */}
-            <div className="grid grid-cols-4 sm:grid-cols-7 gap-2">
-              {QUICK_COLORS.map((qc) => {
-                const isSelected = lightingHex.toLowerCase() === qc.hex.toLowerCase();
-                return (
-                  <button
-                    key={qc.hex}
-                    type="button"
-                    onClick={() => {
-                      setLightingHex(qc.hex);
-                      setLightingName(qc.name);
-                    }}
-                    className={`p-2 rounded-xl border flex flex-col items-center gap-1 cursor-pointer transition-all ${
-                      isSelected
-                        ? 'border-amber-500 bg-white shadow-xs ring-2 ring-amber-400/40'
-                        : 'border-stone-200/80 bg-white/70 hover:bg-white'
-                    }`}
-                  >
-                    <div
-                      className="w-5 h-5 rounded-full shadow-xs border border-black/10 flex items-center justify-center text-white"
-                      style={{ backgroundColor: qc.hex }}
-                    >
-                      {isSelected && <Check className="w-3 h-3 stroke-[3]" />}
-                    </div>
-                    <span className="text-[9px] font-semibold text-stone-700 truncate w-full text-center">
-                      {qc.name.split(' ')[0]}
+            {/* Color Wheel + Quick Palette & Hex Controls */}
+            <div className="flex flex-col sm:flex-row items-center sm:items-start gap-4">
+              {/* Interactive Full-Spectrum Color Wheel */}
+              <div className="flex flex-col items-center gap-2 shrink-0">
+                <LightingColorWheel
+                  hex={lightingHex}
+                  size={156}
+                  onChange={(nextHex, autoName) => applySelectedLightColor(nextHex, autoName)}
+                />
+                <span className="text-[10px] text-stone-500 font-medium">
+                  Drag wheel for any color
+                </span>
+              </div>
+
+              {/* Right Column: Quick Swatches + Hex / Native Picker + Brightness */}
+              <div className="flex-1 w-full space-y-3">
+                {/* Quick Mood Swatches */}
+                <div>
+                  <span className="text-[10px] font-bold uppercase tracking-wider text-stone-500 block mb-1.5">
+                    Quick Mood Presets
+                  </span>
+                  <div className="grid grid-cols-4 gap-1.5">
+                    {QUICK_COLORS.map((qc) => {
+                      const isSelected = lightingHex.toLowerCase() === qc.hex.toLowerCase();
+                      const isVeryLight = qc.hex.toLowerCase() === '#fff4d6';
+                      return (
+                        <button
+                          key={qc.hex}
+                          type="button"
+                          onClick={() => applySelectedLightColor(qc.hex, qc.name)}
+                          className={`p-1.5 rounded-xl border flex flex-col items-center gap-1 cursor-pointer transition-all ${
+                            isSelected
+                              ? 'border-amber-500 bg-white shadow-xs ring-2 ring-amber-400/40'
+                              : 'border-stone-200/80 bg-white/75 hover:bg-white'
+                          }`}
+                        >
+                          <div
+                            className="w-5 h-5 rounded-full shadow-xs border border-black/15 flex items-center justify-center"
+                            style={{ backgroundColor: qc.hex }}
+                          >
+                            {isSelected && (
+                              <Check
+                                className={`w-3 h-3 stroke-[3] ${
+                                  isVeryLight ? 'text-stone-800' : 'text-white'
+                                }`}
+                              />
+                            )}
+                          </div>
+                          <span className="text-[9px] font-semibold text-stone-700 truncate w-full text-center">
+                            {qc.name.split(' ')[0]}
+                          </span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+
+                {/* Exact Hex & Native Color Picker */}
+                <div className="flex items-center gap-2">
+                  <div className="relative flex-1">
+                    <span className="text-[10px] font-bold text-stone-400 uppercase absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none">
+                      HEX
                     </span>
+                    <input
+                      type="text"
+                      value={hexInput}
+                      onChange={(e) => handleHexInputChange(e.target.value)}
+                      onBlur={() => setHexInput(lightingHex)}
+                      placeholder="#22c55e"
+                      maxLength={7}
+                      className="w-full pl-10 pr-2.5 py-1.5 rounded-xl border border-stone-300 bg-white font-mono text-xs font-bold text-stone-800 focus:outline-hidden focus:ring-2 focus:ring-amber-500"
+                    />
+                  </div>
+
+                  <input
+                    ref={nativeColorInputRef}
+                    type="color"
+                    value={lightingHex}
+                    onChange={(e) => applySelectedLightColor(e.target.value)}
+                    className="sr-only"
+                    aria-label="System color picker"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => nativeColorInputRef.current?.click()}
+                    className="px-2.5 py-1.5 rounded-xl border border-stone-300 bg-white hover:bg-stone-50 text-stone-700 font-semibold text-[11px] flex items-center gap-1.5 cursor-pointer shrink-0 transition-colors"
+                    title="Open native color picker / eyedropper"
+                  >
+                    <Pipette className="w-3.5 h-3.5 text-amber-600" />
+                    <span>Picker</span>
                   </button>
-                );
-              })}
+                </div>
+
+                {/* Brightness Slider */}
+                <div className="space-y-1">
+                  <div className="flex items-center justify-between text-[11px]">
+                    <span className="text-stone-600 font-semibold">Brightness</span>
+                    <span className="font-mono font-bold text-stone-800">{brightness}%</span>
+                  </div>
+                  <input
+                    type="range"
+                    min={10}
+                    max={100}
+                    step={5}
+                    value={brightness}
+                    onChange={(e) => setBrightness(Number(e.target.value))}
+                    className="w-full accent-amber-500 cursor-pointer"
+                  />
+                </div>
+              </div>
             </div>
 
-            {/* Brightness Slider */}
-            <div className="flex items-center justify-between gap-3 pt-1">
-              <span className="text-[11px] text-stone-600 font-semibold">Brightness: {brightness}%</span>
-              <input
-                type="range"
-                min={10}
-                max={100}
-                step={5}
-                value={brightness}
-                onChange={(e) => setBrightness(Number(e.target.value))}
-                className="flex-1 accent-amber-500 cursor-pointer"
+            {/* Live Room Glow Preview + Physical Bulb Preview Button */}
+            <div className="p-3 rounded-xl bg-stone-900 text-white border border-stone-800 flex flex-col sm:flex-row sm:items-center justify-between gap-3 relative overflow-hidden">
+              {/* Ambient Glow Simulation Backdrop */}
+              <div
+                className="absolute inset-0 pointer-events-none transition-all duration-300"
+                style={{
+                  background: `radial-gradient(circle at 20% 50%, ${lightingHex}, transparent 70%)`,
+                  opacity: Math.max(0.18, (brightness / 100) * 0.65),
+                }}
               />
+
+              <div className="relative z-10 flex items-center gap-2.5 min-w-0">
+                <div
+                  className="w-8 h-8 rounded-full shrink-0 border-2 border-white/80 flex items-center justify-center transition-all duration-200"
+                  style={{
+                    backgroundColor: lightingHex,
+                    boxShadow: `0 0 ${Math.round(8 + (brightness / 100) * 18)}px ${lightingHex}`,
+                  }}
+                >
+                  <Lightbulb className="w-4 h-4 text-stone-950/80" />
+                </div>
+                <div className="min-w-0">
+                  <div className="text-xs font-bold text-white truncate">
+                    {lightingName} • {brightness}%
+                  </div>
+                  <div className="text-[10px] text-stone-300 truncate">
+                    {isConnected
+                      ? 'Ready to test live on Game Room smart lights'
+                      : 'Simulated glow (connect to Makerspace Wi-Fi for live bulbs)'}
+                  </div>
+                </div>
+              </div>
+
+              <div className="relative z-10 flex items-center gap-2 shrink-0">
+                {hasPreviewedLights && currentRoomLighting && (
+                  <button
+                    type="button"
+                    onClick={handleRestoreLights}
+                    disabled={isPreviewingLights}
+                    className="px-2.5 py-1.5 rounded-xl bg-white/10 hover:bg-white/20 text-stone-200 font-bold text-[11px] flex items-center gap-1 transition-colors cursor-pointer disabled:opacity-50"
+                    title="Restore the room lights back to what was active before previewing"
+                  >
+                    <RotateCcw className="w-3 h-3" />
+                    <span>Restore</span>
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={handlePreviewLights}
+                  disabled={isPreviewingLights}
+                  className="px-3.5 py-1.5 rounded-xl bg-amber-500 hover:bg-amber-400 text-stone-950 font-bold text-xs flex items-center gap-1.5 shadow-md transition-all active:scale-95 cursor-pointer disabled:opacity-60"
+                  title="Send this color and brightness to the Game Room lights right now"
+                >
+                  {isPreviewingLights ? (
+                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                  ) : (
+                    <Lightbulb className="w-3.5 h-3.5" />
+                  )}
+                  <span>{isPreviewingLights ? 'Sending...' : 'Preview Lights'}</span>
+                </button>
+              </div>
             </div>
+
+            {lightPreviewFeedback && (
+              <div
+                className={`px-3 py-2 rounded-xl text-[11px] font-medium flex items-center gap-1.5 ${
+                  lightPreviewFeedback.type === 'success'
+                    ? 'bg-emerald-50 border border-emerald-200 text-emerald-800'
+                    : lightPreviewFeedback.type === 'error'
+                    ? 'bg-red-50 border border-red-200 text-red-700'
+                    : 'bg-white border border-amber-200 text-amber-900'
+                }`}
+              >
+                <Lightbulb className="w-3.5 h-3.5 shrink-0" />
+                <span>{lightPreviewFeedback.text}</span>
+              </div>
+            )}
           </div>
 
           {/* 3. Screen Displays Configuration (Select Existing OR Upload New Art Inline) */}

@@ -903,22 +903,53 @@ export default function GameRoomPage() {
     // Call local server if configured
     if (serverUrl) {
       const cleanUrl = sanitizeGameRoomUrl(serverUrl);
-      const serverPresetId = PRESET_TO_SERVER_ID[preset.id] || preset.id;
-      try {
-        const res = await fetch(`${cleanUrl}/api/scene`, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ id: serverPresetId, custom: preset.isCustom ? preset : undefined }),
-        });
-        if (res.ok) {
-          setConnectionStatus('connected');
-          setTriggerNotice(`Room Displays Updated: ${preset.name}`);
-        } else {
-          setTriggerNotice(`Controller status: HTTP ${res.status}`);
+      if (preset.isCustom) {
+        // Custom presets live in cloud storage, so dispatch their lighting directly via /api/lighting + WS
+        const targetBrightness = preset.brightness ?? 85;
+        const targetColor = preset.lightingHex || '#f59e0b';
+        setBrightness(targetBrightness);
+        const lightPayload = {
+          power: !blackoutMode,
+          brightness: blackoutMode ? 0 : targetBrightness,
+          color: targetColor,
+        };
+        if (wsRef.current && wsRef.current.readyState === WebSocket.OPEN) {
+          wsRef.current.send(JSON.stringify({ action: 'SET_LIGHTS', lighting: lightPayload }));
         }
-      } catch (e: any) {
-        console.warn('[Game Room] Failed to reach local controller:', e);
-        setConnectionStatus('offline');
+        try {
+          const res = await fetch(`${cleanUrl}/api/lighting`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(lightPayload),
+          });
+          if (res.ok) {
+            setConnectionStatus('connected');
+            setTriggerNotice(`Room Displays & Lights Updated: ${preset.name}`);
+          } else {
+            setTriggerNotice(`Controller status: HTTP ${res.status}`);
+          }
+        } catch (e: any) {
+          console.warn('[Game Room] Failed to apply custom preset lighting:', e);
+          setConnectionStatus('offline');
+        }
+      } else {
+        const serverPresetId = PRESET_TO_SERVER_ID[preset.id] || preset.id;
+        try {
+          const res = await fetch(`${cleanUrl}/api/scene`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ id: serverPresetId }),
+          });
+          if (res.ok) {
+            setConnectionStatus('connected');
+            setTriggerNotice(`Room Displays Updated: ${preset.name}`);
+          } else {
+            setTriggerNotice(`Controller status: HTTP ${res.status}`);
+          }
+        } catch (e: any) {
+          console.warn('[Game Room] Failed to reach local controller:', e);
+          setConnectionStatus('offline');
+        }
       }
     }
   };
@@ -2797,6 +2828,14 @@ export default function GameRoomPage() {
         cardId={activeCardId}
         userName={currentUserName}
         presetToEdit={editingPreset}
+        serverUrl={sanitizeGameRoomUrl(serverUrl)}
+        wsRef={wsRef}
+        isConnected={connectionStatus === 'connected'}
+        currentRoomLighting={{
+          power: !isBlackout,
+          brightness: isBlackout ? 0 : brightness,
+          color: activePreset.lightingHex || '#f59e0b',
+        }}
       />
 
       {/* Screen Mirroring Modal */}
