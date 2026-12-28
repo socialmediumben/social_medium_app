@@ -1,4 +1,4 @@
-export const APP_VERSION = '5.19.0';
+export const APP_VERSION = '5.19.1';
 
 export interface ChangelogRelease {
   version: string;
@@ -8,6 +8,15 @@ export interface ChangelogRelease {
 }
 
 export const CHANGELOG: ChangelogRelease[] = [
+  {
+    version: '5.19.1',
+    date: '2026-12-27',
+    title: 'Fix Chamber Light Effects Overriding Custom Presets & Previews',
+    changes: [
+      'Stop Lingering Effect Loops on Custom Presets & Light Previews (/game-room): Always send effect: "none" when previewing lights or activating custom presets so previously active scene effects (like Hearth Fire, Candle Flicker, Lightning, or Combat Pulse) cannot override your chosen preset color.',
+      'Single Authoritative Lighting Dispatch & Live Sync: Eliminated duplicate concurrent WebSocket + HTTP lighting calls, handled custom presets regardless of metadata flags, mapped Dragon\'s Wrath to the controller\'s combat ID, and synced live LIGHTING_UPDATED events into the Chamber Smart Lights tab.',
+    ],
+  },
   {
     version: '5.19.0',
     date: '2026-12-27',

@@ -327,18 +327,14 @@ function CustomPresetModalInner({
     power: boolean;
     brightness: number;
     color: string;
+    effect?: string;
   }): Promise<{ ok: boolean; via: 'live' | 'offline'; detail?: string }> => {
-    let sentWs = false;
-    const ws = wsRef?.current;
-    if (ws && ws.readyState === WebSocket.OPEN) {
-      try {
-        ws.send(JSON.stringify({ action: 'SET_LIGHTS', lighting: payload }));
-        sentWs = true;
-      } catch {
-        // fall through to HTTP
-      }
-    }
+    const cleanPayload = {
+      ...payload,
+      effect: payload.effect ?? 'none',
+    };
 
+    // Send a single authoritative command (HTTP first so we get verified status, WS fallback if HTTP fails)
     if (serverUrl) {
       try {
         const controller = new AbortController();
@@ -346,7 +342,7 @@ function CustomPresetModalInner({
         const res = await fetch(`${serverUrl}/api/lighting`, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify(payload),
+          body: JSON.stringify(cleanPayload),
           signal: controller.signal,
         });
         clearTimeout(timeoutId);
@@ -354,20 +350,26 @@ function CustomPresetModalInner({
           return { ok: true, via: 'live' };
         }
         return {
-          ok: sentWs,
-          via: sentWs ? 'live' : 'offline',
+          ok: false,
+          via: 'offline',
           detail: `Controller returned HTTP ${res.status}`,
         };
       } catch {
-        return {
-          ok: sentWs,
-          via: sentWs ? 'live' : 'offline',
-          detail: 'Could not reach Game Room Wi-Fi controller',
-        };
+        // Fall back to open WebSocket if HTTP timed out or failed
       }
     }
 
-    return { ok: sentWs, via: sentWs ? 'live' : 'offline' };
+    const ws = wsRef?.current;
+    if (ws && ws.readyState === WebSocket.OPEN) {
+      try {
+        ws.send(JSON.stringify({ action: 'SET_LIGHTS', lighting: cleanPayload }));
+        return { ok: true, via: 'live' };
+      } catch {
+        // ignore
+      }
+    }
+
+    return { ok: false, via: 'offline', detail: 'Could not reach Game Room Wi-Fi controller' };
   };
 
   const handlePreviewLights = async () => {
@@ -378,6 +380,7 @@ function CustomPresetModalInner({
       power: true,
       brightness,
       color: lightingHex,
+      effect: 'none',
     });
 
     setIsPreviewingLights(false);
@@ -398,7 +401,10 @@ function CustomPresetModalInner({
   const handleRestoreLights = async () => {
     if (!currentRoomLighting) return;
     setIsPreviewingLights(true);
-    const result = await dispatchLightingCommand(currentRoomLighting);
+    const result = await dispatchLightingCommand({
+      ...currentRoomLighting,
+      effect: 'none',
+    });
     setIsPreviewingLights(false);
     setHasPreviewedLights(false);
     if (result.ok) {

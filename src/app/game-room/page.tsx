@@ -72,7 +72,8 @@ const PRESET_TO_SERVER_ID: Record<string, string> = {
   tavern: 'tavern',
   crypt: 'dungeon',
   dungeon: 'dungeon',
-  dragon: 'dragon',
+  dragon: 'combat',
+  combat: 'combat',
   feywild: 'feywild',
   blackout: 'blackout',
 };
@@ -149,6 +150,7 @@ export default function GameRoomPage() {
   const [isLoadingPresets, setIsLoadingPresets] = useState<boolean>(false);
   const [displayStatus, setDisplayStatus] = useState<GameRoomDisplayStatus>(INITIAL_GAME_ROOM_STATUS);
   const [brightness, setBrightness] = useState<number>(85);
+  const [liveLightColor, setLiveLightColor] = useState<string>(GAME_ROOM_PRESETS[0].lightingHex);
   const [isBlackout, setIsBlackout] = useState<boolean>(false);
   const [triggerNotice, setTriggerNotice] = useState<string | null>(null);
 
@@ -633,6 +635,12 @@ export default function GameRoomPage() {
                 if (state.lighting?.brightness !== undefined) {
                   setBrightness(state.lighting.brightness);
                 }
+                if (state.lighting?.color) {
+                  setLiveLightColor(state.lighting.color);
+                }
+                if (state.lighting?.power !== undefined) {
+                  setIsBlackout(state.lighting.power === false);
+                }
                 if (state.scene_id) {
                   const matched = GAME_ROOM_PRESETS.find(
                     (p) => PRESET_TO_SERVER_ID[p.id] === state.scene_id || p.id === state.scene_id
@@ -703,6 +711,16 @@ export default function GameRoomPage() {
                   ...prev,
                   pictureFrame: { online: true, currentScene: msg.display.title },
                 }));
+              }
+            } else if (msg.event === 'LIGHTING_UPDATED' && msg.lighting) {
+              if (msg.lighting.brightness !== undefined) {
+                setBrightness(msg.lighting.brightness);
+              }
+              if (msg.lighting.color) {
+                setLiveLightColor(msg.lighting.color);
+              }
+              if (msg.lighting.power !== undefined) {
+                setIsBlackout(msg.lighting.power === false);
               }
             } else if (msg.event === 'MIRROR_STATUS') {
               if (msg.active) {
@@ -811,8 +829,11 @@ export default function GameRoomPage() {
         // Sync local display and preset state from server if available
         if (stateData.current_state) {
           const current = stateData.current_state;
-          if (current.lighting?.brightness) {
+          if (current.lighting?.brightness !== undefined) {
             setBrightness(current.lighting.brightness);
+          }
+          if (current.lighting?.color) {
+            setLiveLightColor(current.lighting.color);
           }
           if (current.scene_id) {
             const matched = GAME_ROOM_PRESETS.find(
@@ -901,21 +922,25 @@ export default function GameRoomPage() {
     setTimeout(() => setTriggerNotice(null), 3000);
 
     // Call local server if configured
+    const isBuiltInPreset = GAME_ROOM_PRESETS.some((p) => p.id === preset.id);
+    const targetBrightness = preset.brightness ?? (blackoutMode ? 0 : 85);
+    const targetColor = preset.lightingHex || '#f59e0b';
+    setLiveLightColor(targetColor);
+    if (!isBuiltInPreset) {
+      setBrightness(targetBrightness);
+    }
+
     if (serverUrl) {
       const cleanUrl = sanitizeGameRoomUrl(serverUrl);
-      if (preset.isCustom) {
-        // Custom presets live in cloud storage, so dispatch their lighting directly via /api/lighting + WS
-        const targetBrightness = preset.brightness ?? 85;
-        const targetColor = preset.lightingHex || '#f59e0b';
-        setBrightness(targetBrightness);
+      if (!isBuiltInPreset) {
+        // Custom presets live in cloud storage, so dispatch their lighting directly via /api/lighting
+        // Always include effect: 'none' so any previous scene's effect loop (fire/lightning/candle) stops cleanly
         const lightPayload = {
           power: !blackoutMode,
           brightness: blackoutMode ? 0 : targetBrightness,
           color: targetColor,
+          effect: 'none',
         };
-        if (wsRef.current && wsRef.current.readyState === WebSocket.OPEN) {
-          wsRef.current.send(JSON.stringify({ action: 'SET_LIGHTS', lighting: lightPayload }));
-        }
         try {
           const res = await fetch(`${cleanUrl}/api/lighting`, {
             method: 'POST',
@@ -929,8 +954,13 @@ export default function GameRoomPage() {
             setTriggerNotice(`Controller status: HTTP ${res.status}`);
           }
         } catch (e: any) {
-          console.warn('[Game Room] Failed to apply custom preset lighting:', e);
-          setConnectionStatus('offline');
+          if (wsRef.current && wsRef.current.readyState === WebSocket.OPEN) {
+            wsRef.current.send(JSON.stringify({ action: 'SET_LIGHTS', lighting: lightPayload }));
+            setTriggerNotice(`Room Displays & Lights Updated: ${preset.name}`);
+          } else {
+            console.warn('[Game Room] Failed to apply custom preset lighting:', e);
+            setConnectionStatus('offline');
+          }
         }
       } else {
         const serverPresetId = PRESET_TO_SERVER_ID[preset.id] || preset.id;
@@ -2464,8 +2494,8 @@ export default function GameRoomPage() {
                 </div>
                 <div
                   className="w-10 h-10 rounded-2xl border border-stone-300 shadow-xs transition-colors"
-                  style={{ backgroundColor: isBlackout ? '#000000' : activePreset.lightingHex }}
-                  title="Active light color"
+                  style={{ backgroundColor: isBlackout ? '#000000' : liveLightColor }}
+                  title="Live chamber light color"
                 />
               </div>
 
@@ -2834,7 +2864,7 @@ export default function GameRoomPage() {
         currentRoomLighting={{
           power: !isBlackout,
           brightness: isBlackout ? 0 : brightness,
-          color: activePreset.lightingHex || '#f59e0b',
+          color: liveLightColor || activePreset.lightingHex || '#f59e0b',
         }}
       />
 
