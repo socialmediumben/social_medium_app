@@ -1,4 +1,4 @@
-export const APP_VERSION = '5.20.1';
+export const APP_VERSION = '5.21.0';
 
 export interface ChangelogRelease {
   version: string;
@@ -8,6 +8,16 @@ export interface ChangelogRelease {
 }
 
 export const CHANGELOG: ChangelogRelease[] = [
+  {
+    version: '5.21.0',
+    date: '2026-12-28',
+    title: 'Printable Company-Ready Membership Invoices & PDF Export',
+    changes: [
+      'Printable US Letter Invoices & Receipts (/staff?tab=invoices): Added a "Print / PDF" action to every invoice row and the Invoice Ready modal with a live WYSIWYG US Letter preview, Social Medium 501(c)(3) letterhead & EIN (41-3856715), itemized coverage table, check remittance instructions, and the direct online payment link + scannable QR code.',
+      'Optional Corporate / Accounting Fields: Before printing or saving as PDF, staff can optionally add a Company / Organization Name, Bill-To Address, PO / Reference #, Payment Terms (Due Upon Receipt / Net 15 / Net 30), and toggle online link, QR code, or check instructions.',
+      'Isolated US Letter Print Output (/staff & /pay): Uses a clean isolated print document (@page letter) on both the Staff Invoices tab and public /pay checkout page so printed invoices and PDFs never collide with the 3" × 2" thermal nametag print stylesheet.',
+    ],
+  },
   {
     version: '5.20.1',
     date: '2026-12-28',

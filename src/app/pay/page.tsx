@@ -23,11 +23,13 @@ import {
 import { PublicInvoiceRecord } from '@/lib/types';
 import {
   buildHostedFallbackFormUrl,
+  buildInvoicePaymentUrl,
   fetchPublicInvoice,
   formatCents,
   formatInvoiceDate,
   submitPublicInvoicePayment,
 } from '@/lib/invoices';
+import { printInvoiceDocument } from '@/lib/printable-invoice';
 
 interface NeonPayFieldInstance {
   type?: string;
@@ -410,11 +412,16 @@ function PublicInvoicePayContent() {
 
           <button
             type="button"
-            onClick={() => window.print()}
+            onClick={() =>
+              printInvoiceDocument(
+                invoice,
+                buildInvoicePaymentUrl(invoice.id, publicKeyToken)
+              )
+            }
             className="print:hidden px-3.5 py-2 rounded-xl bg-white hover:bg-stone-100 border border-stone-200 text-stone-700 text-xs font-bold inline-flex items-center gap-1.5 shadow-2xs cursor-pointer transition-colors"
           >
             <Printer className="w-3.5 h-3.5" />
-            <span>{isPaid ? 'Print / Save Receipt' : 'Print Invoice'}</span>
+            <span>{isPaid ? 'Print / Save Receipt' : 'Print / Save PDF Invoice'}</span>
           </button>
         </div>
 

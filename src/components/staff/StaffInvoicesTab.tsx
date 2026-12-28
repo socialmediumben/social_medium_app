@@ -25,6 +25,7 @@ import {
   CreditCard,
   Loader2,
   Plus,
+  Printer,
 } from 'lucide-react';
 import {
   InvoiceMemberContext,
@@ -34,6 +35,7 @@ import {
 } from '@/lib/types';
 import { useStaffData } from '@/context/StaffDataContext';
 import { searchNeonAccounts } from '@/lib/neon';
+import { PrintableInvoiceModal } from '@/components/staff/PrintableInvoiceModal';
 import {
   activateStaffInvoice,
   buildInvoicePaymentUrl,
@@ -174,6 +176,7 @@ export function StaffInvoicesTab({ staffMember }: StaffInvoicesTabProps) {
   // Modals
   const [shareInvoice, setShareInvoice] = useState<StaffInvoiceRecord | null>(null);
   const [shareMessageDraft, setShareMessageDraft] = useState('');
+  const [printInvoiceTarget, setPrintInvoiceTarget] = useState<StaffInvoiceRecord | null>(null);
   const [activateTarget, setActivateTarget] = useState<StaffInvoiceRecord | null>(null);
   const [activateTender, setActivateTender] = useState<number>(2);
   const [activateRef, setActivateRef] = useState('');
@@ -1302,6 +1305,16 @@ export function StaffInvoicesTab({ staffMember }: StaffInvoicesTabProps) {
                   <div className="flex flex-wrap items-center gap-1.5 shrink-0">
                     <button
                       type="button"
+                      onClick={() => setPrintInvoiceTarget(inv)}
+                      className="px-3 py-1.5 rounded-xl bg-blue-50 hover:bg-blue-100 border border-blue-200 text-[#344ea2] text-xs font-bold flex items-center gap-1.5 cursor-pointer transition-colors"
+                      title={inv.status === 'paid' ? 'Preview & print/save PDF receipt' : 'Preview & print/save PDF invoice'}
+                    >
+                      <Printer className="w-3.5 h-3.5" />
+                      <span>{inv.status === 'paid' ? 'Print Receipt' : 'Print / PDF'}</span>
+                    </button>
+
+                    <button
+                      type="button"
                       onClick={() => openShareModal(inv)}
                       className="px-3 py-1.5 rounded-xl bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 text-emerald-800 text-xs font-bold flex items-center gap-1.5 cursor-pointer transition-colors"
                     >
@@ -1449,15 +1462,30 @@ export function StaffInvoicesTab({ staffMember }: StaffInvoicesTabProps) {
               </div>
 
               <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
-                <a
-                  href={buildInvoicePaymentUrl(shareInvoice.id, shareInvoice.publicToken)}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="px-4 py-2.5 rounded-xl bg-stone-100 hover:bg-stone-200 text-stone-700 text-xs font-bold inline-flex items-center gap-1.5"
-                >
-                  <ExternalLink className="w-3.5 h-3.5" />
-                  <span>Preview Invoice Page</span>
-                </a>
+                <div className="flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const target = shareInvoice;
+                      setShareInvoice(null);
+                      setPrintInvoiceTarget(target);
+                    }}
+                    className="px-3.5 py-2.5 rounded-xl bg-[#344ea2] hover:bg-[#293e85] text-white text-xs font-bold inline-flex items-center gap-1.5 shadow-xs cursor-pointer transition-colors"
+                  >
+                    <Printer className="w-3.5 h-3.5" />
+                    <span>Print / Save PDF</span>
+                  </button>
+
+                  <a
+                    href={buildInvoicePaymentUrl(shareInvoice.id, shareInvoice.publicToken)}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="px-3.5 py-2.5 rounded-xl bg-stone-100 hover:bg-stone-200 text-stone-700 text-xs font-bold inline-flex items-center gap-1.5"
+                  >
+                    <ExternalLink className="w-3.5 h-3.5" />
+                    <span>Open Link</span>
+                  </a>
+                </div>
 
                 <button
                   type="button"
@@ -1481,6 +1509,12 @@ export function StaffInvoicesTab({ staffMember }: StaffInvoicesTabProps) {
           </div>
         </div>
       )}
+
+      {/* Printable US Letter Invoice / PDF Preview Modal */}
+      <PrintableInvoiceModal
+        invoice={printInvoiceTarget}
+        onClose={() => setPrintInvoiceTarget(null)}
+      />
 
       {/* Mark Paid & Activate Membership Modal (Offline / Hosted Form Fallback) */}
       {activateTarget && (
