@@ -1814,35 +1814,59 @@ export async function searchNeonAccounts(
   const clean = (query || '').trim();
   if (!clean) return [];
 
-  try {
-    // If query is a pure number, search by Account ID, otherwise by First Name or Last Name
-    const isNum = /^\d+$/.test(clean);
-    const searchFields = isNum
-      ? [{ field: 'Account ID', operator: 'EQUAL', value: clean }]
-      : [{ field: 'First Name', operator: 'CONTAIN', value: clean }];
-
+  const runSearch = async (searchFields: Array<{ field: string; operator: string; value: string }>) => {
     const res = await fetch(`${NEON_PROXY_URL}/api/v2/accounts/search`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
         searchFields,
         outputFields: ['Account ID', 'First Name', 'Last Name', 'Email 1'],
-        pagination: { currentPage: 0, pageSize: 8 },
+        pagination: { currentPage: 0, pageSize: 10 },
       }),
     });
-
     if (!res.ok) return [];
-    const data = await res.json();
-    const results = data.searchResults || [];
+    const data = await res.json().catch(() => ({}));
+    return Array.isArray(data.searchResults) ? data.searchResults : [];
+  };
 
-    return results.map((item: any) => {
-      const accountId = String(item['Account ID'] || item.accountId || '');
+  try {
+    let rawResults: any[] = [];
+    if (/^\d+$/.test(clean)) {
+      rawResults = await runSearch([{ field: 'Account ID', operator: 'EQUAL', value: clean }]);
+    } else if (clean.includes('@')) {
+      rawResults = await runSearch([{ field: 'Email 1', operator: 'CONTAIN', value: clean }]);
+    } else if (clean.includes(' ')) {
+      const parts = clean.split(/\s+/).filter(Boolean);
+      const first = parts[0];
+      const last = parts.slice(1).join(' ');
+      rawResults = await runSearch([
+        { field: 'First Name', operator: 'CONTAIN', value: first },
+        { field: 'Last Name', operator: 'CONTAIN', value: last },
+      ]);
+      if (rawResults.length === 0) {
+        rawResults = await runSearch([{ field: 'First Name', operator: 'CONTAIN', value: clean }]);
+      }
+    } else {
+      const [byFirst, byLast] = await Promise.all([
+        runSearch([{ field: 'First Name', operator: 'CONTAIN', value: clean }]),
+        runSearch([{ field: 'Last Name', operator: 'CONTAIN', value: clean }]),
+      ]);
+      rawResults = [...byFirst, ...byLast];
+    }
+
+    const seen = new Set<string>();
+    const mapped: Array<{ accountId: string; name: string; email?: string }> = [];
+    for (const item of rawResults) {
+      const accountId = String(item['Account ID'] || item.accountId || '').trim();
+      if (!accountId || seen.has(accountId)) continue;
+      seen.add(accountId);
       const first = item['First Name'] || '';
       const last = item['Last Name'] || '';
       const email = item['Email 1'] || item.email || '';
       const name = `${first} ${last}`.trim() || `Account #${accountId}`;
-      return { accountId, name, email };
-    });
+      mapped.push({ accountId, name, email });
+    }
+    return mapped.slice(0, 12);
   } catch {
     return [];
   }

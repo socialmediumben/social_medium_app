@@ -35,7 +35,7 @@ import {
   StaffInvoiceRecord,
   StaffInvoicesSummary,
 } from '@/lib/types';
-import { searchNeonAccounts } from '@/lib/neon';
+import { fetchRetentionReports, searchNeonAccounts } from '@/lib/neon';
 import {
   activateStaffInvoice,
   buildInvoicePaymentUrl,
@@ -59,6 +59,8 @@ interface MemberSearchHit {
   accountId: string;
   name: string;
   email?: string;
+  membershipStatus?: string;
+  preferredName?: string;
 }
 
 const MONTH_PRESETS = [1, 2, 3, 4, 6, 12];
@@ -109,9 +111,12 @@ export function StaffInvoicesTab({ staffMember }: StaffInvoicesTabProps) {
   const [loadError, setLoadError] = useState<string | null>(null);
 
   // Member Search & Beneficiary Context
+  const [directoryMembers, setDirectoryMembers] = useState<MemberSearchHit[]>([]);
+  const [isLoadingMembers, setIsLoadingMembers] = useState(true);
   const [memberQuery, setMemberQuery] = useState('');
   const [isSearchingMembers, setIsSearchingMembers] = useState(false);
-  const [memberResults, setMemberResults] = useState<MemberSearchHit[]>([]);
+  const [liveSearchResults, setLiveSearchResults] = useState<MemberSearchHit[]>([]);
+  const [hasSearchedLive, setHasSearchedLive] = useState(false);
   const [selectedMember, setSelectedMember] = useState<MemberSearchHit | null>(null);
   const [memberContext, setMemberContext] = useState<InvoiceMemberContext | null>(null);
   const [isLoadingContext, setIsLoadingContext] = useState(false);
@@ -152,11 +157,15 @@ export function StaffInvoicesTab({ staffMember }: StaffInvoicesTabProps) {
   const [voidingId, setVoidingId] = useState<string | null>(null);
 
   const loadAll = useCallback(async (forceRefresh = false) => {
-    if (forceRefresh) setIsRefreshing(true);
+    if (forceRefresh) {
+      setIsRefreshing(true);
+      setIsLoadingMembers(true);
+    }
     setLoadError(null);
-    const [catRes, invRes] = await Promise.all([
+    const [catRes, invRes, dirRes] = await Promise.all([
       fetchInvoiceCatalog(forceRefresh),
       fetchStaffInvoices(forceRefresh),
+      fetchRetentionReports(forceRefresh, true),
     ]);
 
     if (catRes.success) {
@@ -180,34 +189,61 @@ export function StaffInvoicesTab({ staffMember }: StaffInvoicesTabProps) {
       setLoadError(invRes.error || 'Failed to load invoices.');
     }
 
+    if (dirRes.success && Array.isArray(dirRes.participants)) {
+      setDirectoryMembers(
+        dirRes.participants.map((p) => ({
+          accountId: String(p.accountId),
+          name: p.name || `${p.firstName || ''} ${p.lastName || ''}`.trim() || `Account #${p.accountId}`,
+          preferredName: p.preferredName || '',
+          email: p.email || '',
+          membershipStatus: p.membershipStatus || '',
+        }))
+      );
+    }
+
+    setIsLoadingMembers(false);
     setIsLoadingData(false);
     setIsRefreshing(false);
   }, []);
 
   useEffect(() => {
     let active = true;
-    Promise.all([fetchInvoiceCatalog(false), fetchStaffInvoices(false)]).then(
-      ([catRes, invRes]) => {
-        if (!active) return;
-        if (catRes.success) {
-          setTiers(catRes.tiers);
-          if (catRes.paymentConfig) setPaymentConfig(catRes.paymentConfig);
-          if (catRes.tiers.length > 0) {
-            const defaultTier = catRes.tiers[0];
-            setSelectedTierKey((prev) => prev || defaultTier.key);
-            setMonthlyRateDollars((defaultTier.defaultMonthlyPriceCents / 100).toFixed(2));
-          }
+    Promise.all([
+      fetchInvoiceCatalog(false),
+      fetchStaffInvoices(false),
+      fetchRetentionReports(false, true),
+    ]).then(([catRes, invRes, dirRes]) => {
+      if (!active) return;
+      if (catRes.success) {
+        setTiers(catRes.tiers);
+        if (catRes.paymentConfig) setPaymentConfig(catRes.paymentConfig);
+        if (catRes.tiers.length > 0) {
+          const defaultTier = catRes.tiers[0];
+          setSelectedTierKey((prev) => prev || defaultTier.key);
+          setMonthlyRateDollars((defaultTier.defaultMonthlyPriceCents / 100).toFixed(2));
         }
-        if (invRes.success) {
-          setInvoices(invRes.invoices);
-          if (invRes.summary) setSummary(invRes.summary);
-          if (invRes.paymentConfig) setPaymentConfig(invRes.paymentConfig);
-        } else {
-          setLoadError(invRes.error || 'Failed to load invoices.');
-        }
-        setIsLoadingData(false);
       }
-    );
+      if (invRes.success) {
+        setInvoices(invRes.invoices);
+        if (invRes.summary) setSummary(invRes.summary);
+        if (invRes.paymentConfig) setPaymentConfig(invRes.paymentConfig);
+      } else {
+        setLoadError(invRes.error || 'Failed to load invoices.');
+      }
+      if (dirRes.success && Array.isArray(dirRes.participants)) {
+        setDirectoryMembers(
+          dirRes.participants.map((p) => ({
+            accountId: String(p.accountId),
+            name: p.name || `${p.firstName || ''} ${p.lastName || ''}`.trim() || `Account #${p.accountId}`,
+            preferredName: p.preferredName || '',
+            email: p.email || '',
+            membershipStatus: p.membershipStatus || '',
+          }))
+        );
+      }
+      setIsLoadingMembers(false);
+      setIsLoadingData(false);
+    });
     return () => {
       active = false;
     };
@@ -259,17 +295,45 @@ export function StaffInvoicesTab({ staffMember }: StaffInvoicesTabProps) {
     }
   };
 
-  // Search Neon members
+  // Instant local filtering across preloaded Neon directory + merged live search results
+  const displayedMemberResults = useMemo(() => {
+    const q = memberQuery.trim().toLowerCase();
+    if (!q) return [];
+
+    const byId = new Map<string, MemberSearchHit>();
+    const tokens = q.split(/\s+/).filter(Boolean);
+
+    for (const m of directoryMembers) {
+      const haystack = `${m.name} ${m.preferredName || ''} ${m.email || ''} ${m.accountId}`.toLowerCase();
+      if (tokens.every((t) => haystack.includes(t))) {
+        byId.set(m.accountId, m);
+        if (byId.size >= 12) break;
+      }
+    }
+
+    for (const live of liveSearchResults) {
+      if (!byId.has(live.accountId)) {
+        byId.set(live.accountId, live);
+      }
+    }
+
+    return Array.from(byId.values()).slice(0, 12);
+  }, [memberQuery, directoryMembers, liveSearchResults]);
+
+  // Live Neon API fallback search (for brand-new accounts not yet in cached directory)
   const handleSearchMembers = async (e?: React.FormEvent) => {
     if (e) e.preventDefault();
     const q = memberQuery.trim();
-    if (!q) return;
+    if (!q || isLoadingMembers) return;
     setIsSearchingMembers(true);
+    setHasSearchedLive(false);
     try {
       const hits = await searchNeonAccounts(q);
-      setMemberResults(hits);
+      setLiveSearchResults(hits);
+      setHasSearchedLive(true);
     } catch {
-      setMemberResults([]);
+      setLiveSearchResults([]);
+      setHasSearchedLive(true);
     } finally {
       setIsSearchingMembers(false);
     }
@@ -277,7 +341,8 @@ export function StaffInvoicesTab({ staffMember }: StaffInvoicesTabProps) {
 
   const handleSelectMember = async (hit: MemberSearchHit) => {
     setSelectedMember(hit);
-    setMemberResults([]);
+    setLiveSearchResults([]);
+    setHasSearchedLive(false);
     setMemberQuery('');
     setMemberContext(null);
     setCreateError(null);
@@ -607,10 +672,22 @@ export function StaffInvoicesTab({ staffMember }: StaffInvoicesTabProps) {
               <div className="lg:col-span-7 space-y-5">
                 {/* 1. Beneficiary Member Picker */}
                 <div className="space-y-2">
-                  <label className="text-xs font-extrabold uppercase tracking-wider text-stone-700 flex items-center gap-1.5">
-                    <UserCheck className="w-4 h-4 text-emerald-600" />
-                    <span>1. Member Receiving Membership (Beneficiary)</span>
-                  </label>
+                  <div className="flex items-center justify-between gap-2 flex-wrap">
+                    <label className="text-xs font-extrabold uppercase tracking-wider text-stone-700 flex items-center gap-1.5">
+                      <UserCheck className="w-4 h-4 text-emerald-600" />
+                      <span>1. Member Receiving Membership (Beneficiary)</span>
+                    </label>
+                    {isLoadingMembers ? (
+                      <span className="inline-flex items-center gap-1.5 text-[11px] font-semibold text-stone-500">
+                        <Loader2 className="w-3 h-3 animate-spin" />
+                        <span>Loading Neon member directory...</span>
+                      </span>
+                    ) : directoryMembers.length > 0 ? (
+                      <span className="text-[11px] font-semibold text-emerald-700">
+                        {directoryMembers.length.toLocaleString()} Neon contacts ready
+                      </span>
+                    ) : null}
+                  </div>
 
                   {selectedMember ? (
                     <div className="p-3.5 rounded-2xl bg-emerald-50/70 border border-emerald-200 flex flex-wrap items-center justify-between gap-3">
@@ -663,50 +740,100 @@ export function StaffInvoicesTab({ staffMember }: StaffInvoicesTabProps) {
                     <div className="space-y-2">
                       <div className="flex gap-2">
                         <div className="relative flex-1">
-                          <Search className="w-4 h-4 text-stone-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
+                          {isLoadingMembers ? (
+                            <Loader2 className="w-4 h-4 text-stone-400 animate-spin absolute left-3.5 top-1/2 -translate-y-1/2" />
+                          ) : (
+                            <Search className="w-4 h-4 text-stone-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
+                          )}
                           <input
                             type="text"
+                            disabled={isLoadingMembers}
                             value={memberQuery}
-                            onChange={(e) => setMemberQuery(e.target.value)}
+                            onChange={(e) => {
+                              setMemberQuery(e.target.value);
+                              setLiveSearchResults([]);
+                              setHasSearchedLive(false);
+                            }}
                             onKeyDown={(e) => {
                               if (e.key === 'Enter') {
                                 e.preventDefault();
                                 handleSearchMembers();
                               }
                             }}
-                            placeholder="Search Neon member by name, email, or Account ID (e.g. Steve)..."
-                            className="w-full pl-10 pr-3 py-2.5 rounded-xl border border-stone-300 text-sm focus:outline-none focus:ring-2 focus:ring-emerald-500/30 focus:border-emerald-500"
+                            placeholder={
+                              isLoadingMembers
+                                ? 'Loading Neon members — please wait...'
+                                : 'Type member name, email, or Account ID (e.g. Steve)...'
+                            }
+                            className={`w-full pl-10 pr-3 py-2.5 rounded-xl border text-sm focus:outline-none transition-colors ${
+                              isLoadingMembers
+                                ? 'bg-stone-100 border-stone-200 text-stone-400 placeholder:text-stone-400 cursor-not-allowed'
+                                : 'bg-white border-stone-300 text-stone-900 focus:ring-2 focus:ring-emerald-500/30 focus:border-emerald-500'
+                            }`}
                           />
                         </div>
                         <button
                           type="button"
                           onClick={() => handleSearchMembers()}
-                          disabled={isSearchingMembers || !memberQuery.trim()}
-                          className="px-4 py-2.5 rounded-xl bg-stone-900 hover:bg-stone-800 text-white text-xs font-bold transition-colors cursor-pointer disabled:opacity-40 shrink-0"
+                          disabled={isLoadingMembers || isSearchingMembers || !memberQuery.trim()}
+                          className="px-4 py-2.5 rounded-xl bg-stone-900 hover:bg-stone-800 text-white text-xs font-bold transition-colors cursor-pointer disabled:bg-stone-200 disabled:text-stone-400 disabled:cursor-not-allowed shrink-0"
                         >
-                          {isSearchingMembers ? 'Searching...' : 'Search'}
+                          {isLoadingMembers
+                            ? 'Loading...'
+                            : isSearchingMembers
+                            ? 'Searching...'
+                            : 'Search Live'}
                         </button>
                       </div>
 
-                      {memberResults.length > 0 && (
-                        <div className="rounded-2xl border border-stone-200 bg-white divide-y divide-stone-100 max-h-52 overflow-y-auto shadow-sm">
-                          {memberResults.map((hit) => (
-                            <button
-                              key={hit.accountId}
-                              type="button"
-                              onClick={() => handleSelectMember(hit)}
-                              className="w-full px-3.5 py-2.5 text-left hover:bg-emerald-50/70 transition-colors flex items-center justify-between gap-2 cursor-pointer"
-                            >
-                              <div>
-                                <p className="text-sm font-bold text-stone-900">{hit.name}</p>
-                                {hit.email && <p className="text-xs text-stone-500">{hit.email}</p>}
-                              </div>
-                              <span className="text-[11px] font-mono text-stone-500 bg-stone-100 px-2 py-0.5 rounded-md">
-                                #{hit.accountId}
-                              </span>
-                            </button>
-                          ))}
-                        </div>
+                      {!isLoadingMembers && memberQuery.trim().length > 0 && (
+                        displayedMemberResults.length > 0 ? (
+                          <div className="rounded-2xl border border-stone-200 bg-white divide-y divide-stone-100 max-h-60 overflow-y-auto shadow-sm">
+                            {displayedMemberResults.map((hit) => (
+                              <button
+                                key={hit.accountId}
+                                type="button"
+                                onClick={() => handleSelectMember(hit)}
+                                className="w-full px-3.5 py-2.5 text-left hover:bg-emerald-50/70 transition-colors flex items-center justify-between gap-2 cursor-pointer"
+                              >
+                                <div className="min-w-0">
+                                  <p className="text-sm font-bold text-stone-900 truncate">
+                                    {hit.name}
+                                  </p>
+                                  {hit.email && (
+                                    <p className="text-xs text-stone-500 truncate">{hit.email}</p>
+                                  )}
+                                </div>
+                                <div className="flex items-center gap-1.5 shrink-0">
+                                  {hit.membershipStatus && (
+                                    <span
+                                      className={`text-[10px] font-bold px-2 py-0.5 rounded-full border ${
+                                        hit.membershipStatus.toLowerCase() === 'active'
+                                          ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                                          : 'bg-stone-100 text-stone-500 border-stone-200'
+                                      }`}
+                                    >
+                                      {hit.membershipStatus}
+                                    </span>
+                                  )}
+                                  <span className="text-[11px] font-mono text-stone-500 bg-stone-100 px-2 py-0.5 rounded-md">
+                                    #{hit.accountId}
+                                  </span>
+                                </div>
+                              </button>
+                            ))}
+                          </div>
+                        ) : (
+                          <div className="px-3.5 py-2.5 rounded-xl bg-stone-50 border border-stone-200 text-xs text-stone-600 flex items-center justify-between gap-2">
+                            <span>
+                              {isSearchingMembers
+                                ? 'Searching Neon CRM directly...'
+                                : hasSearchedLive
+                                ? `No Neon member found matching "${memberQuery.trim()}".`
+                                : `No cached match for "${memberQuery.trim()}" — click Search Live to query Neon directly.`}
+                            </span>
+                          </div>
+                        )
                       )}
                     </div>
                   )}

@@ -1,4 +1,4 @@
-export const APP_VERSION = '5.16.0';
+export const APP_VERSION = '5.16.1';
 
 export interface ChangelogRelease {
   version: string;
@@ -8,6 +8,15 @@ export interface ChangelogRelease {
 }
 
 export const CHANGELOG: ChangelogRelease[] = [
+  {
+    version: '5.16.1',
+    date: '2026-12-27',
+    title: 'Instant Invoice Member Directory Search & Loading State',
+    changes: [
+      'Staff Invoices Member Picker (/staff?tab=invoices): Preloads the full Neon contacts directory and keeps the member search box clearly greyed out with a loading spinner until ready, then filters instantly as you type across full names, emails, and Account IDs.',
+      'Improved Live Neon Account Search: Upgraded searchNeonAccounts() to match full names (First + Last), last names, emails, and Account IDs instead of first-name-only queries.',
+    ],
+  },
   {
     version: '5.16.0',
     date: '2026-12-27',
