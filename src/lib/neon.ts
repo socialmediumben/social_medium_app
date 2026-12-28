@@ -2662,9 +2662,27 @@ export async function fetchGameRoomPresets(
       if (data.success && Array.isArray(data.presets)) {
         // Merge server presets with existing cached presets so a server restart never erases user presets
         const presetMap = new Map<string, GameRoomPreset>();
-        // Add server presets first
+        const cachedById = new Map<string, GameRoomPreset>();
+        cachedList.forEach((c) => {
+          if (c && c.id) cachedById.set(c.id, c);
+        });
+        // Add server presets first (preserving local overlay fields if backend hasn't stored them yet)
         data.presets.forEach((p: GameRoomPreset) => {
-          if (p && p.id) presetMap.set(p.id, p);
+          if (p && p.id) {
+            const localCopy = cachedById.get(p.id);
+            presetMap.set(p.id, {
+              ...(localCopy
+                ? {
+                    showWindowMullions: localCopy.showWindowMullions,
+                    tableGridEnabled: localCopy.tableGridEnabled,
+                    tableGridShape: localCopy.tableGridShape,
+                    tableGridColor: localCopy.tableGridColor,
+                    tableWhiteBorder: localCopy.tableWhiteBorder,
+                  }
+                : {}),
+              ...p,
+            });
+          }
         });
 
         // Add any cached presets that might not be on the server yet (e.g. cold restart)
@@ -2722,17 +2740,26 @@ export async function saveGameRoomPreset(
 
     const data = await res.json();
     if (res.ok && data.success && data.preset) {
+      // Preserve newly added overlay fields even if backend proxy hasn't redeployed yet
+      const savedPreset: GameRoomPreset = {
+        ...data.preset,
+        ...(preset.showWindowMullions !== undefined ? { showWindowMullions: preset.showWindowMullions } : {}),
+        ...(preset.tableGridEnabled !== undefined ? { tableGridEnabled: preset.tableGridEnabled } : {}),
+        ...(preset.tableGridShape !== undefined ? { tableGridShape: preset.tableGridShape } : {}),
+        ...(preset.tableGridColor !== undefined ? { tableGridColor: preset.tableGridColor } : {}),
+        ...(preset.tableWhiteBorder !== undefined ? { tableWhiteBorder: preset.tableWhiteBorder } : {}),
+      };
       if (typeof window !== 'undefined') {
         try {
           const cached = localStorage.getItem(GAMEROOM_PRESETS_CACHE_KEY);
           const list: GameRoomPreset[] = cached ? JSON.parse(cached) : [];
-          const idx = list.findIndex((p) => p.id === data.preset.id);
-          if (idx >= 0) list[idx] = data.preset;
-          else list.unshift(data.preset);
+          const idx = list.findIndex((p) => p.id === savedPreset.id);
+          if (idx >= 0) list[idx] = savedPreset;
+          else list.unshift(savedPreset);
           localStorage.setItem(GAMEROOM_PRESETS_CACHE_KEY, JSON.stringify(list));
         } catch (_) {}
       }
-      return { success: true, preset: data.preset };
+      return { success: true, preset: savedPreset };
     }
 
     // Even if server reported an error, save locally as fallback so user doesn't lose work
@@ -2751,6 +2778,11 @@ export async function saveGameRoomPreset(
           frameMediaUrl: preset.frameMediaUrl || '',
           tableMedia: preset.tableMedia || '',
           tableMediaUrl: preset.tableMediaUrl || '',
+          showWindowMullions: preset.showWindowMullions,
+          tableGridEnabled: preset.tableGridEnabled,
+          tableGridShape: preset.tableGridShape,
+          tableGridColor: preset.tableGridColor,
+          tableWhiteBorder: preset.tableWhiteBorder,
           tag: preset.tag || 'Custom',
           cardId: preset.cardId || '',
           uploaderName: preset.uploaderName || 'Member',
@@ -2784,6 +2816,11 @@ export async function saveGameRoomPreset(
           frameMediaUrl: preset.frameMediaUrl || '',
           tableMedia: preset.tableMedia || '',
           tableMediaUrl: preset.tableMediaUrl || '',
+          showWindowMullions: preset.showWindowMullions,
+          tableGridEnabled: preset.tableGridEnabled,
+          tableGridShape: preset.tableGridShape,
+          tableGridColor: preset.tableGridColor,
+          tableWhiteBorder: preset.tableWhiteBorder,
           tag: preset.tag || 'Custom',
           cardId: preset.cardId || '',
           uploaderName: preset.uploaderName || 'Member',

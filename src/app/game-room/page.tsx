@@ -305,14 +305,43 @@ export default function GameRoomPage() {
     }
   }, [remoteSubTab]);
 
+  // Map friendly window scene titles / short keys to display.js canvas effect_type IDs
+  const resolveWindowEffectType = (raw: string): string => {
+    const key = raw.trim().toLowerCase();
+    const map: Record<string, string> = {
+      rain: 'rain_storm',
+      'rain on castle glass': 'rain_storm',
+      tempest: 'heavy_storm',
+      storm: 'heavy_storm',
+      'midnight tempest & gale': 'heavy_storm',
+      sunset: 'sunset_town',
+      'tavern village sunset': 'sunset_town',
+      dungeon: 'dungeon_cell',
+      'dungeon iron bars': 'dungeon_cell',
+      inferno: 'fire_sky',
+      'inferno skies & embers': 'fire_sky',
+      fey: 'fairy_wisps',
+      'enchanted wisp forest': 'fairy_wisps',
+      night: 'night_stars',
+      'void of night': 'night_stars',
+    };
+    return map[key] || raw;
+  };
+
   // Preset Cast Handlers
-  const castWindowPreset = (title: string, effectType: string) => {
+  const castWindowPreset = (title: string, effectType: string, showMullions: boolean = true) => {
     setActiveCustomMedia((prev) => ({ ...prev, window: undefined }));
     setDisplayStatus((prev) => ({
       ...prev,
       windowTv: { online: true, currentScene: title },
     }));
-    const payload = { type: 'weather', effect_type: effectType, title };
+    const payload = {
+      type: 'canvas_effect',
+      effect_type: resolveWindowEffectType(effectType),
+      title,
+      src: '',
+      show_mullions: showMullions,
+    };
     if (wsRef.current && wsRef.current.readyState === WebSocket.OPEN) {
       wsRef.current.send(JSON.stringify({ action: 'STOP_MIRROR', screen: 'window' }));
       wsRef.current.send(JSON.stringify({ action: 'SET_DISPLAY', screen: 'window', display: payload }));
@@ -483,13 +512,32 @@ export default function GameRoomPage() {
     title: string,
     src: string,
     type: string = 'map',
-    mediaId?: string
+    mediaId?: string,
+    overrides?: {
+      gridEnabled?: boolean;
+      gridShape?: 'square' | 'hex';
+      gridColor?: string;
+      whiteBorder?: boolean | null;
+      showMullions?: boolean;
+    }
   ) => {
     setActiveCustomMedia((prev) => ({ ...prev, [screen]: mediaId || src }));
 
+    const nextBorderEnabled =
+      typeof overrides?.whiteBorder === 'boolean' ? overrides.whiteBorder : tableViewport.borderEnabled;
+
     if (screen === 'table') {
       setTableMapSrc(src);
-      setTableViewport((prev) => ({ ...prev, zoom: 1.0, panX: 0, panY: 0 }));
+      setTableViewport((prev) => ({
+        ...prev,
+        zoom: 1.0,
+        panX: 0,
+        panY: 0,
+        borderEnabled: nextBorderEnabled,
+      }));
+      if (overrides?.gridShape) {
+        setTableGridShape(overrides.gridShape);
+      }
     }
 
     setDisplayStatus((prev) => ({
@@ -511,12 +559,14 @@ export default function GameRoomPage() {
         type: 'map',
         title,
         src: directSrc,
-        grid_enabled: true,
+        grid_enabled: overrides?.gridEnabled !== undefined ? overrides.gridEnabled : true,
+        grid_shape: overrides?.gridShape || tableGridShape,
+        ...(overrides?.gridColor ? { grid_color: overrides.gridColor } : {}),
         map_zoom: 1.0,
         map_pan_x: 0,
         map_pan_y: 0,
         map_fit: tableViewport.fit,
-        map_border_enabled: tableViewport.borderEnabled,
+        map_border_enabled: nextBorderEnabled,
         map_border_size: tableViewport.borderSize,
       };
     } else if (screen === 'window') {
@@ -524,6 +574,7 @@ export default function GameRoomPage() {
         type: isVideo ? 'video' : 'image',
         title,
         src: directSrc,
+        ...(overrides?.showMullions !== undefined ? { show_mullions: overrides.showMullions } : {}),
       };
     } else if (screen === 'frame') {
       payload = {
@@ -906,14 +957,65 @@ export default function GameRoomPage() {
       tableProjector: { online: true, currentScene: preset.tableMedia },
     });
 
-    // If preset defines custom media URLs, cast them to the physical screens
+    const isBuiltInPreset = GAME_ROOM_PRESETS.some((p) => p.id === preset.id);
+    const presetShowMullions = preset.showWindowMullions !== false;
+    const presetGridEnabled = preset.tableGridEnabled !== false;
+    const presetGridShape = preset.tableGridShape || tableGridShape;
+    const presetGridColor = preset.tableGridColor;
+    const presetWhiteBorder = preset.tableWhiteBorder;
+
+    // If preset defines custom media URLs (or is a custom preset with overlays), cast them to the physical screens
     if (preset.tableMediaUrl) {
-      castMediaToScreen('table', preset.tableMedia, preset.tableMediaUrl, 'map');
+      castMediaToScreen('table', preset.tableMedia, preset.tableMediaUrl, 'map', undefined, {
+        gridEnabled: presetGridEnabled,
+        gridShape: presetGridShape,
+        gridColor: presetGridColor,
+        whiteBorder: presetWhiteBorder,
+      });
+    } else if (!isBuiltInPreset) {
+      // Custom preset using a fog/no-URL table — still apply its grid & border overlay settings
+      const nextBorderEnabled =
+        typeof presetWhiteBorder === 'boolean' ? presetWhiteBorder : tableViewport.borderEnabled;
+      setTableGridShape(presetGridShape);
+      setTableViewport((prev) => ({ ...prev, borderEnabled: nextBorderEnabled }));
+      const tableOverlayPayload = {
+        type: 'map',
+        title: preset.tableMedia,
+        src: '',
+        grid_enabled: presetGridEnabled,
+        grid_shape: presetGridShape,
+        ...(presetGridColor ? { grid_color: presetGridColor } : {}),
+        map_border_enabled: nextBorderEnabled,
+        map_border_size: tableViewport.borderSize,
+      };
+      if (wsRef.current && wsRef.current.readyState === WebSocket.OPEN) {
+        wsRef.current.send(JSON.stringify({ action: 'SET_DISPLAY', screen: 'table', display: tableOverlayPayload }));
+      }
+      if (serverUrl) {
+        const cleanUrl = sanitizeGameRoomUrl(serverUrl);
+        fetch(`${cleanUrl}/api/display/table`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(tableOverlayPayload),
+        }).catch(() => {});
+      }
     }
+
     if (preset.windowMediaUrl) {
       const isVid = Boolean(preset.windowMediaUrl.match(/\.(mp4|webm)$/i));
-      castMediaToScreen('window', preset.windowMedia, preset.windowMediaUrl, isVid ? 'video' : 'window');
+      castMediaToScreen(
+        'window',
+        preset.windowMedia,
+        preset.windowMediaUrl,
+        isVid ? 'video' : 'window',
+        undefined,
+        { showMullions: presetShowMullions }
+      );
+    } else if (!isBuiltInPreset && preset.windowMedia) {
+      // Custom preset using a built-in window atmosphere — cast its weather effect + window frame toggle
+      castWindowPreset(preset.windowMedia, preset.windowMedia, presetShowMullions);
     }
+
     if (preset.frameMediaUrl) {
       castMediaToScreen('frame', preset.frameMedia, preset.frameMediaUrl, 'frame');
     }
@@ -922,7 +1024,6 @@ export default function GameRoomPage() {
     setTimeout(() => setTriggerNotice(null), 3000);
 
     // Call local server if configured
-    const isBuiltInPreset = GAME_ROOM_PRESETS.some((p) => p.id === preset.id);
     const targetBrightness = preset.brightness ?? (blackoutMode ? 0 : 85);
     const targetColor = preset.lightingHex || '#f59e0b';
     setLiveLightColor(targetColor);
@@ -1785,6 +1886,33 @@ export default function GameRoomPage() {
                               {preset.tableMedia}
                             </span>
                           </div>
+                          {preset.isCustom && (
+                            <div className="flex items-center gap-1 flex-wrap pt-1.5">
+                              {preset.tableGridEnabled === false ? (
+                                <span className={`text-[9px] font-bold px-1.5 py-0.5 rounded-md ${isCurrent ? 'bg-stone-800 text-stone-300' : 'bg-stone-100 text-stone-600'}`}>
+                                  No Grid
+                                </span>
+                              ) : preset.tableGridShape === 'hex' ? (
+                                <span className={`text-[9px] font-bold px-1.5 py-0.5 rounded-md ${isCurrent ? 'bg-emerald-500/20 text-emerald-300' : 'bg-emerald-50 text-emerald-700'}`}>
+                                  ⬡ Hex Grid
+                                </span>
+                              ) : (
+                                <span className={`text-[9px] font-bold px-1.5 py-0.5 rounded-md ${isCurrent ? 'bg-stone-800 text-stone-300' : 'bg-stone-100 text-stone-600'}`}>
+                                  ⏹ Square Grid
+                                </span>
+                              )}
+                              {preset.showWindowMullions === false && (
+                                <span className={`text-[9px] font-bold px-1.5 py-0.5 rounded-md ${isCurrent ? 'bg-blue-500/20 text-blue-300' : 'bg-blue-50 text-blue-700'}`}>
+                                  No Window Frame
+                                </span>
+                              )}
+                              {preset.tableWhiteBorder === true && (
+                                <span className={`text-[9px] font-bold px-1.5 py-0.5 rounded-md ${isCurrent ? 'bg-amber-400/20 text-amber-200' : 'bg-amber-50 text-amber-800'}`}>
+                                  White Border
+                                </span>
+                              )}
+                            </div>
+                          )}
                         </div>
 
                         {isCurrent && (

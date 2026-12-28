@@ -20,6 +20,10 @@ import {
   Lightbulb,
   RotateCcw,
   Pipette,
+  Grid,
+  Hexagon,
+  Square,
+  LayoutGrid,
 } from 'lucide-react';
 import { GameRoomPreset, GameRoomMediaItem } from '@/lib/types';
 import { saveGameRoomPreset, uploadGameRoomMedia, normalizeNfcTapCard } from '@/lib/neon';
@@ -75,6 +79,15 @@ const QUICK_COLORS = [
 ];
 
 const PRESET_TAGS = ['Combat', 'Tavern', 'Dungeon', 'Social', 'Exploration', 'Horror', 'Custom'];
+
+const GRID_COLOR_OPTIONS = [
+  { label: 'Gold', value: 'rgba(255, 215, 0, 0.35)', swatch: '#facc15' },
+  { label: 'White', value: 'rgba(255, 255, 255, 0.42)', swatch: '#ffffff' },
+  { label: 'Dark', value: 'rgba(15, 23, 42, 0.45)', swatch: '#1e293b' },
+  { label: 'Emerald', value: 'rgba(52, 211, 153, 0.42)', swatch: '#34d399' },
+  { label: 'Cyan', value: 'rgba(56, 189, 248, 0.42)', swatch: '#38bdf8' },
+  { label: 'Crimson', value: 'rgba(248, 113, 113, 0.45)', swatch: '#f87171' },
+];
 
 // Built-in standard room scenes and media
 export const STANDARD_TABLE_MAPS = [
@@ -275,6 +288,23 @@ function CustomPresetModalInner({
   const [frameSelectKey, setFrameSelectKey] = useState<string>(() => initialFrame.selectKey);
   const [customFrameTitle, setCustomFrameTitle] = useState(() => initialFrame.title);
   const [customFrameUrl, setCustomFrameUrl] = useState(() => initialFrame.url);
+
+  // Per-Preset Display Overlay Options
+  const [showWindowMullions, setShowWindowMullions] = useState<boolean>(() =>
+    presetToEdit?.showWindowMullions !== undefined ? Boolean(presetToEdit.showWindowMullions) : true
+  );
+  const [tableGridEnabled, setTableGridEnabled] = useState<boolean>(() =>
+    presetToEdit?.tableGridEnabled !== undefined ? Boolean(presetToEdit.tableGridEnabled) : true
+  );
+  const [tableGridShape, setTableGridShape] = useState<'square' | 'hex'>(() =>
+    presetToEdit?.tableGridShape === 'hex' ? 'hex' : 'square'
+  );
+  const [tableGridColor, setTableGridColor] = useState<string>(
+    () => presetToEdit?.tableGridColor || 'rgba(255, 215, 0, 0.35)'
+  );
+  const [tableWhiteBorder, setTableWhiteBorder] = useState<boolean | null>(() =>
+    typeof presetToEdit?.tableWhiteBorder === 'boolean' ? presetToEdit.tableWhiteBorder : null
+  );
 
   // Inline Staged Art Uploads per Screen
   const [stagedUploads, setStagedUploads] = useState<Partial<Record<ScreenSlot, StagedUpload>>>({});
@@ -692,6 +722,11 @@ function CustomPresetModalInner({
       windowMediaUrl: resolvedWindowUrl || undefined,
       frameMedia: resolvedFrameTitle || 'Archmage Ignis (Wise Wizard)',
       frameMediaUrl: resolvedFrameUrl || undefined,
+      showWindowMullions,
+      tableGridEnabled,
+      tableGridShape,
+      tableGridColor,
+      tableWhiteBorder,
       cardId: presetToEdit?.cardId || cardId || '',
       uploaderName: presetToEdit?.uploaderName || userName || 'Member',
       visibility,
@@ -1219,6 +1254,134 @@ function CustomPresetModalInner({
                   )}
                 </>
               )}
+
+              {/* Tabletop Overlay Settings: Grid Lines (Square / Hex + Color) & Optional White Border */}
+              <div className="pt-2.5 mt-1 border-t border-stone-200/80 space-y-2.5">
+                <div className="flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-1.5 min-w-0">
+                    <Grid className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
+                    <span className="font-bold text-stone-800 text-[11px]">Tactical Grid Overlay</span>
+                    <span className="text-[10px] text-stone-500 hidden sm:inline">
+                      ({tableGridEnabled ? (tableGridShape === 'hex' ? 'Hexagon' : 'Square') : 'Hidden'})
+                    </span>
+                  </div>
+                  <button
+                    type="button"
+                    role="switch"
+                    aria-checked={tableGridEnabled}
+                    onClick={() => setTableGridEnabled((prev) => !prev)}
+                    className={`relative inline-flex h-5 w-9 shrink-0 items-center rounded-full transition-colors cursor-pointer ${
+                      tableGridEnabled ? 'bg-emerald-600' : 'bg-stone-300'
+                    }`}
+                  >
+                    <span
+                      className={`inline-block h-3.5 w-3.5 transform rounded-full bg-white shadow-xs transition-transform ${
+                        tableGridEnabled ? 'translate-x-4.5' : 'translate-x-0.5'
+                      }`}
+                    />
+                  </button>
+                </div>
+
+                {tableGridEnabled && (
+                  <div className="p-2.5 rounded-xl bg-white border border-stone-200 space-y-2.5">
+                    {/* Grid Shape Selector */}
+                    <div className="flex items-center justify-between gap-2 flex-wrap">
+                      <span className="text-[11px] font-semibold text-stone-600">Grid Shape</span>
+                      <div className="inline-flex rounded-lg bg-stone-100 p-0.5 border border-stone-200">
+                        <button
+                          type="button"
+                          onClick={() => setTableGridShape('square')}
+                          className={`px-2.5 py-1 rounded-md text-[11px] font-bold flex items-center gap-1 cursor-pointer transition-colors ${
+                            tableGridShape === 'square'
+                              ? 'bg-emerald-600 text-white shadow-2xs'
+                              : 'text-stone-600 hover:text-stone-900'
+                          }`}
+                        >
+                          <Square className="w-3 h-3" />
+                          <span>Square</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setTableGridShape('hex')}
+                          className={`px-2.5 py-1 rounded-md text-[11px] font-bold flex items-center gap-1 cursor-pointer transition-colors ${
+                            tableGridShape === 'hex'
+                              ? 'bg-emerald-600 text-white shadow-2xs'
+                              : 'text-stone-600 hover:text-stone-900'
+                          }`}
+                        >
+                          <Hexagon className="w-3 h-3" />
+                          <span>Hexagon</span>
+                        </button>
+                      </div>
+                    </div>
+
+                    {/* Grid Line Color Selector */}
+                    <div className="flex items-center justify-between gap-2 flex-wrap">
+                      <span className="text-[11px] font-semibold text-stone-600">Line Color</span>
+                      <div className="flex items-center gap-1.5 flex-wrap">
+                        {GRID_COLOR_OPTIONS.map((opt) => {
+                          const active = tableGridColor === opt.value;
+                          return (
+                            <button
+                              key={opt.label}
+                              type="button"
+                              onClick={() => setTableGridColor(opt.value)}
+                              className={`px-2 py-0.5 rounded-lg border text-[10px] font-bold flex items-center gap-1 cursor-pointer transition-all ${
+                                active
+                                  ? 'border-emerald-600 bg-emerald-50 text-emerald-900 ring-1 ring-emerald-500/30'
+                                  : 'border-stone-200 bg-stone-50 text-stone-600 hover:bg-stone-100'
+                              }`}
+                              title={`${opt.label} grid lines`}
+                            >
+                              <span
+                                className="w-2.5 h-2.5 rounded-full border border-black/20 shrink-0"
+                                style={{ backgroundColor: opt.swatch }}
+                              />
+                              <span>{opt.label}</span>
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  </div>
+                )}
+
+                {/* Optional Default White Table Border */}
+                <div className="flex items-center justify-between gap-2 flex-wrap">
+                  <span className="text-[11px] font-semibold text-stone-700">
+                    White Table Border <span className="text-[10px] text-stone-400 font-normal">(Sheets &amp; Food)</span>
+                  </span>
+                  <div className="inline-flex rounded-lg bg-white p-0.5 border border-stone-200 text-[10px] font-bold">
+                    <button
+                      type="button"
+                      onClick={() => setTableWhiteBorder(null)}
+                      className={`px-2 py-1 rounded-md cursor-pointer transition-colors ${
+                        tableWhiteBorder === null ? 'bg-stone-800 text-white' : 'text-stone-600 hover:text-stone-900'
+                      }`}
+                    >
+                      Keep Current
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setTableWhiteBorder(true)}
+                      className={`px-2 py-1 rounded-md cursor-pointer transition-colors ${
+                        tableWhiteBorder === true ? 'bg-emerald-600 text-white' : 'text-stone-600 hover:text-stone-900'
+                      }`}
+                    >
+                      Border ON
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setTableWhiteBorder(false)}
+                      className={`px-2 py-1 rounded-md cursor-pointer transition-colors ${
+                        tableWhiteBorder === false ? 'bg-amber-600 text-white' : 'text-stone-600 hover:text-stone-900'
+                      }`}
+                    >
+                      Border OFF
+                    </button>
+                  </div>
+                </div>
+              </div>
             </div>
 
             {/* B) 53" Window TV Atmosphere */}
@@ -1345,6 +1508,36 @@ function CustomPresetModalInner({
                   )}
                 </>
               )}
+
+              {/* Window Overlay Setting: Gothic Window Frame (Mullions) */}
+              <div className="pt-2.5 mt-1 border-t border-stone-200/80 flex items-center justify-between gap-2">
+                <div className="min-w-0">
+                  <div className="flex items-center gap-1.5 font-bold text-stone-800 text-[11px]">
+                    <LayoutGrid className="w-3.5 h-3.5 text-blue-600 shrink-0" />
+                    <span>Window Frame Overlay (Panes)</span>
+                  </div>
+                  <p className="text-[10px] text-stone-500 mt-0.5 leading-snug">
+                    {showWindowMullions
+                      ? 'Shows the wooden castle window mullions over the 53" TV.'
+                      : 'Hidden — full-screen edge-to-edge scenery without window panes.'}
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  role="switch"
+                  aria-checked={showWindowMullions}
+                  onClick={() => setShowWindowMullions((prev) => !prev)}
+                  className={`relative inline-flex h-5 w-9 shrink-0 items-center rounded-full transition-colors cursor-pointer ${
+                    showWindowMullions ? 'bg-blue-600' : 'bg-stone-300'
+                  }`}
+                >
+                  <span
+                    className={`inline-block h-3.5 w-3.5 transform rounded-full bg-white shadow-xs transition-transform ${
+                      showWindowMullions ? 'translate-x-4.5' : 'translate-x-0.5'
+                    }`}
+                  />
+                </button>
+              </div>
             </div>
 
             {/* C) Picture Frame NPC / Crest */}

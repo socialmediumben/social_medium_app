@@ -120,6 +120,12 @@ export interface GameRoomPreset {
   frameMediaUrl?: string;
   tableMedia: string;
   tableMediaUrl?: string;
+  // Optional per-preset display overlays
+  showWindowMullions?: boolean;
+  tableGridEnabled?: boolean;
+  tableGridShape?: 'square' | 'hex';
+  tableGridColor?: string;
+  tableWhiteBorder?: boolean | null;
   tag: string;
   cardId?: string;
   uploaderName?: string;

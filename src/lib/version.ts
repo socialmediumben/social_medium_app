@@ -1,4 +1,4 @@
-export const APP_VERSION = '5.19.1';
+export const APP_VERSION = '5.20.0';
 
 export interface ChangelogRelease {
   version: string;
@@ -8,6 +8,16 @@ export interface ChangelogRelease {
 }
 
 export const CHANGELOG: ChangelogRelease[] = [
+  {
+    version: '5.20.0',
+    date: '2026-12-27',
+    title: 'Per-Preset Display Overlays (Window Frame, Grid Lines, Square/Hex & White Border)',
+    changes: [
+      'Per-Preset Tabletop Grid & Border Options (/game-room): When creating or editing a custom preset, toggle Tactical Grid Lines on or off, choose between Square and Hexagon grids, pick from 6 grid line colors (Gold, White, Dark, Emerald, Cyan, Crimson), and optionally set a default White Table Border preference (Keep Current / ON / OFF).',
+      'Per-Preset 53" Window Frame Overlay Toggle: Choose whether to display the Gothic Wooden Window Panes (mullions) over the 53" Window TV or turn them off for full-screen edge-to-edge scenery and videos.',
+      'Preset Card Badges & Full Dispatch: Custom preset cards display their overlay settings at a glance (No Grid, Hex Grid, No Window Frame, White Border) and apply every overlay automatically—including built-in window weather scenes—when activated.',
+    ],
+  },
   {
     version: '5.19.1',
     date: '2026-12-27',
