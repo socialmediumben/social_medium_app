@@ -1,22 +1,22 @@
 1:"$Sreact.fragment"
 2:"static/chunks/422-4d5e14ec1b996439.js"
 3:"static/chunks/1278-8fcac371d0e3d5c8.js"
-4:"static/chunks/2893-27a7d497b5319049.js"
+4:"static/chunks/8437-4b76d536eb965e1c.js"
 5:"static/chunks/902-55f618532e80d140.js"
 6:"static/chunks/8234-d77d6c71dff48317.js"
-7:"static/chunks/3812-f75d7a74f9df517a.js"
+7:"static/chunks/3812-846afb4334c01398.js"
 8:"static/chunks/1610-defaa0d9510365c0.js"
 9:"static/chunks/4062-c017047e7e3346b8.js"
-a:"static/chunks/app/layout-eeced1072f8dc4e7.js"
-b:I[19782,["422","$2","1278","$3","2893","$4","902","$5","8234","$6","3812","$7","1610","$8","4062","$9","7177","$a"],"AuthProvider"]
-c:I[88234,["422","$2","1278","$3","2893","$4","902","$5","8234","$6","3812","$7","1610","$8","4062","$9","7177","$a"],"DevModeProvider"]
-d:I[25773,["422","$2","1278","$3","2893","$4","902","$5","8234","$6","3812","$7","1610","$8","4062","$9","7177","$a"],"AppShell"]
+a:"static/chunks/app/layout-ed9736125b9f9d57.js"
+b:I[19782,["422","$2","1278","$3","8437","$4","902","$5","8234","$6","3812","$7","1610","$8","4062","$9","7177","$a"],"AuthProvider"]
+c:I[88234,["422","$2","1278","$3","8437","$4","902","$5","8234","$6","3812","$7","1610","$8","4062","$9","7177","$a"],"DevModeProvider"]
+d:I[25773,["422","$2","1278","$3","8437","$4","902","$5","8234","$6","3812","$7","1610","$8","4062","$9","7177","$a"],"AppShell"]
 e:I[57121,[],""]
 f:I[74581,[],""]
 13:I[61304,[],"ClientPageRoot"]
 14:"static/chunks/7043-f126a4f50edcd212.js"
 15:"static/chunks/3935-d0c93e18fb3dddbf.js"
-16:"static/chunks/app/impact/page-118591cbdf1b5660.js"
+16:"static/chunks/app/impact/page-d39d407d60be560c.js"
 17:I[30753,["422","$2","7043","$14","902","$5","8234","$6","3935","$15","8421","$16"],"default"]
 1a:I[90484,[],"OutletBoundary"]
 1b:"$Sreact.suspense"
@@ -25,14 +25,12 @@ f:I[74581,[],""]
 20:"MetadataBoundary"
 21:I[90484,[],"$20"]
 23:I[27123,[],"default",1]
-:HL["/_next/static/media/1e41be92c43b3255-s.p.woff2","font",{"crossOrigin":"","type":"font/woff2"}]
-:HL["/_next/static/media/bca7023bf625e650-s.p.woff2","font",{"crossOrigin":"","type":"font/woff2"}]
 :HL["/_next/static/css/aca13ac528b9d875.css","style"]
-:HL["/_next/static/css/8deae23e0a6095bd.css","style"]
+:HL["/_next/static/css/e1c29feea8c7800a.css","style"]
 11:X
 12:[["children",{"s":"__PAGE__","h":512,"d":{"r":["$","$1","c",{"children":[["$","$L13",null,{"Component":"$17","serverProvidedParams":{"searchParams":{},"params":{},"promises":["$@18","$@19"]}}],null,["$","$L1a",null,{"children":["$","$1b",null,{"name":"Next.MetadataOutlet","children":"$@1c"}]}]]}],"p":false,"v":null}}]]
 10:[["children",{"s":"impact","h":512,"d":{"r":["$","$1","c",{"children":[null,["$","$Le",null,{"parallelRouterKey":"children","error":"$undefined","errorStyles":"$undefined","errorScripts":"$undefined","template":["$","$Lf",null,{}],"templateStyles":"$undefined","templateScripts":"$undefined","notFound":"$undefined","forbidden":"$undefined","unauthorized":"$undefined"}]]}],"p":false,"v":"$11"},"c":"$Q12"}]]
-0:{"P":null,"c":["","impact",""],"q":"","i":false,"t":{"t":{"s":"","h":528,"d":{"r":["$","$1","c",{"children":[[["$","link","0",{"rel":"stylesheet","href":"/_next/static/css/aca13ac528b9d875.css","precedence":"next","crossOrigin":"$undefined","nonce":"$undefined"}],["$","link","1",{"rel":"stylesheet","href":"/_next/static/css/8deae23e0a6095bd.css","precedence":"next","crossOrigin":"$undefined","nonce":"$undefined"}]],["$","html",null,{"lang":"en","className":"__variable_a21090 __variable_b33009 h-full antialiased","children":["$","body",null,{"className":"min-h-full flex flex-col bg-[#f4f4f4] text-stone-800 font-roboto","children":["$","$Lb",null,{"children":["$","$Lc",null,{"children":["$","$Ld",null,{"children":["$","$Le",null,{"parallelRouterKey":"children","error":"$undefined","errorStyles":"$undefined","errorScripts":"$undefined","template":["$","$Lf",null,{}],"templateStyles":"$undefined","templateScripts":"$undefined","notFound":[[["$","title",null,{"children":"404: This page could not be found."}],["$","div",null,{"style":{"fontFamily":"system-ui,\"Segoe UI\",Roboto,Helvetica,Arial,sans-serif,\"Apple Color Emoji\",\"Segoe UI Emoji\"","height":"100vh","textAlign":"center","display":"flex","flexDirection":"column","alignItems":"center","justifyContent":"center"},"children":["$","div",null,{"children":[["$","style",null,{"dangerouslySetInnerHTML":{"__html":"body{color:#000;background:#fff;margin:0}.next-error-h1{border-right:1px solid rgba(0,0,0,.3)}@media (prefers-color-scheme:dark){body{color:#fff;background:#000}.next-error-h1{border-right:1px solid rgba(255,255,255,.3)}}"}}],["$","h1",null,{"className":"next-error-h1","style":{"display":"inline-block","margin":"0 20px 0 0","padding":"0 23px 0 0","fontSize":24,"fontWeight":500,"verticalAlign":"top","lineHeight":"49px"},"children":404}],["$","div",null,{"style":{"display":"inline-block"},"children":["$","h2",null,{"style":{"fontSize":14,"fontWeight":400,"lineHeight":"49px","margin":0},"children":"This page could not be found."}]}]]}]}]],[]],"forbidden":"$undefined","unauthorized":"$undefined"}]}]}]}]}]}]]}],"p":false,"v":null},"c":"$Q10"},"h":{"r":["$","$1","h",{"children":[null,["$","$L1e",null,{"children":"$L1f"}],["$","$L21",null,{"children":[["$","div",null,{"hidden":true,"children":["$","$1b",null,{"name":"Next.Metadata","children":"$L22"}]}],null]}],["$","meta",null,{"name":"next-size-adjust","content":""}]]}],"p":false,"v":null}},"m":"$undefined","G":["$23",[]],"S":true,"r":"$undefined","s":"$undefined","a":"$undefined","l":"$undefined","p":"$undefined","d":"$undefined","b":"oUwhFmaMP_0dnLC0Ufmdp"}
+0:{"P":null,"c":["","impact",""],"q":"","i":false,"t":{"t":{"s":"","h":528,"d":{"r":["$","$1","c",{"children":[[["$","link","0",{"rel":"stylesheet","href":"/_next/static/css/aca13ac528b9d875.css","precedence":"next","crossOrigin":"$undefined","nonce":"$undefined"}],["$","link","1",{"rel":"stylesheet","href":"/_next/static/css/e1c29feea8c7800a.css","precedence":"next","crossOrigin":"$undefined","nonce":"$undefined"}]],["$","html",null,{"lang":"en","className":"__variable_a21090 __variable_b33009 h-full antialiased","children":["$","body",null,{"className":"min-h-full flex flex-col bg-[#f4f4f4] text-stone-800 font-roboto","children":["$","$Lb",null,{"children":["$","$Lc",null,{"children":["$","$Ld",null,{"children":["$","$Le",null,{"parallelRouterKey":"children","error":"$undefined","errorStyles":"$undefined","errorScripts":"$undefined","template":["$","$Lf",null,{}],"templateStyles":"$undefined","templateScripts":"$undefined","notFound":[[["$","title",null,{"children":"404: This page could not be found."}],["$","div",null,{"style":{"fontFamily":"system-ui,\"Segoe UI\",Roboto,Helvetica,Arial,sans-serif,\"Apple Color Emoji\",\"Segoe UI Emoji\"","height":"100vh","textAlign":"center","display":"flex","flexDirection":"column","alignItems":"center","justifyContent":"center"},"children":["$","div",null,{"children":[["$","style",null,{"dangerouslySetInnerHTML":{"__html":"body{color:#000;background:#fff;margin:0}.next-error-h1{border-right:1px solid rgba(0,0,0,.3)}@media (prefers-color-scheme:dark){body{color:#fff;background:#000}.next-error-h1{border-right:1px solid rgba(255,255,255,.3)}}"}}],["$","h1",null,{"className":"next-error-h1","style":{"display":"inline-block","margin":"0 20px 0 0","padding":"0 23px 0 0","fontSize":24,"fontWeight":500,"verticalAlign":"top","lineHeight":"49px"},"children":404}],["$","div",null,{"style":{"display":"inline-block"},"children":["$","h2",null,{"style":{"fontSize":14,"fontWeight":400,"lineHeight":"49px","margin":0},"children":"This page could not be found."}]}]]}]}]],[]],"forbidden":"$undefined","unauthorized":"$undefined"}]}]}]}]}]}]]}],"p":false,"v":null},"c":"$Q10"},"h":{"r":["$","$1","h",{"children":[null,["$","$L1e",null,{"children":"$L1f"}],["$","$L21",null,{"children":[["$","div",null,{"hidden":true,"children":["$","$1b",null,{"name":"Next.Metadata","children":"$L22"}]}],null]}],null]}],"p":false,"v":null}},"m":"$undefined","G":["$23",[]],"S":true,"r":"$undefined","s":"$undefined","a":"$undefined","l":"$undefined","p":"$undefined","d":"$undefined","b":"z4iJiXzE_UC1T7sjEwXDr"}
 11:C
 18:{}
 19:"$12:0:1:d:r:props:children:0:props:serverProvidedParams:params"
