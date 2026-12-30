@@ -8,6 +8,7 @@ import {
   Check,
   Save,
   UserCheck,
+  UserRoundCheck,
   ShieldAlert,
   Flame,
   Snowflake,
@@ -33,6 +34,7 @@ import {
 
 export type BulkEditTab =
   | 'specialInterests'
+  | 'pointOfContact'
   | 'funnelStage'
   | 'verified'
   | 'minor'
@@ -43,6 +45,7 @@ interface BulkEditParticipantsModalProps {
   selectedParticipants: RetentionParticipant[];
   initialTab?: BulkEditTab;
   specialInterestOptions: SpecialInterestOption[];
+  pointOfContactOptions: SpecialInterestOption[];
   staffDisplayName: string;
   staffSystemUserId?: string;
   onSpecialInterestOptionsUpdated: (options: SpecialInterestOption[]) => void;
@@ -75,6 +78,7 @@ export function BulkEditParticipantsModal({
   selectedParticipants,
   initialTab = 'specialInterests',
   specialInterestOptions,
+  pointOfContactOptions,
   staffDisplayName,
   staffSystemUserId,
   onSpecialInterestOptionsUpdated,
@@ -91,6 +95,9 @@ export function BulkEditParticipantsModal({
   const [isAddingSi, setIsAddingSi] = useState<boolean>(false);
 
   // Other field drafts
+  const [pickedPointOfContact, setPickedPointOfContact] = useState<string>(
+    () => pointOfContactOptions[0]?.name || ''
+  );
   const [pickedFunnel, setPickedFunnel] = useState<FunnelStage>('Participant');
   const [pickedVerified, setPickedVerified] = useState<VerifiedStatus>('Known');
   const [pickedMinor, setPickedMinor] = useState<MinorStatus>('No');
@@ -139,6 +146,9 @@ export function BulkEditParticipantsModal({
     if (activeTab === 'specialInterests') {
       return siAction === 'replace' || pickedSpecialInterests.length > 0;
     }
+    if (activeTab === 'pointOfContact') {
+      return pointOfContactOptions.length > 0;
+    }
     if (activeTab === 'funnelStage') {
       if (pickedFunnel === 'Special Interests') {
         return pickedSpecialInterests.length > 0;
@@ -175,6 +185,11 @@ export function BulkEditParticipantsModal({
             : pickedSpecialInterests.length > 0
             ? `replaced Special Interests with "${pickedSpecialInterests.join(', ')}"`
             : 'cleared Special Interests';
+      } else if (activeTab === 'pointOfContact') {
+        payload.pointOfContact = pickedPointOfContact;
+        actionDesc = pickedPointOfContact
+          ? `assigned Point of Contact "${pickedPointOfContact}"`
+          : 'cleared Point of Contact';
       } else if (activeTab === 'funnelStage') {
         payload.funnelStage = pickedFunnel;
         if (pickedFunnel === 'Special Interests') {
@@ -382,6 +397,7 @@ export function BulkEditParticipantsModal({
           {(
             [
               { id: 'specialInterests', label: '⭐ Special Interests' },
+              { id: 'pointOfContact', label: 'Point of Contact' },
               { id: 'funnelStage', label: 'Funnel Stage' },
               { id: 'verified', label: 'Verified' },
               { id: 'minor', label: 'Minor Status' },
@@ -408,6 +424,48 @@ export function BulkEditParticipantsModal({
         {/* Tab Body */}
         <div className="flex-1 overflow-y-auto p-5 space-y-4">
           {activeTab === 'specialInterests' && renderSpecialInterestsPicker(true)}
+
+          {activeTab === 'pointOfContact' && (
+            <div className="space-y-3">
+              <p className="text-xs text-stone-500">
+                Assign Neon One&apos;s <strong>Point of Contact</strong> staff member across all {count} selected accounts:
+              </p>
+              {pointOfContactOptions.length === 0 ? (
+                <div className="p-3.5 rounded-xl bg-amber-50 border border-amber-200 text-xs text-amber-900">
+                  No staff options were loaded from Neon One&apos;s <strong>Point of Contact</strong> custom field yet. Click <strong>Refresh</strong> in the Staff portal to sync the latest Neon custom fields.
+                </div>
+              ) : (
+                <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
+                  {pointOfContactOptions.map((opt) => (
+                    <button
+                      key={opt.id || opt.name}
+                      type="button"
+                      onClick={() => setPickedPointOfContact(opt.name)}
+                      className={`px-3 py-2.5 rounded-xl text-xs font-bold border text-left cursor-pointer transition-all flex items-center gap-2 ${
+                        pickedPointOfContact.toLowerCase() === opt.name.toLowerCase()
+                          ? 'bg-teal-600 text-white border-teal-600 shadow-xs'
+                          : 'bg-stone-50 hover:bg-teal-50/70 text-stone-700 border-stone-200 hover:border-teal-300'
+                      }`}
+                    >
+                      <UserRoundCheck className="w-4 h-4 shrink-0" />
+                      <span className="truncate">{opt.name}</span>
+                    </button>
+                  ))}
+                  <button
+                    type="button"
+                    onClick={() => setPickedPointOfContact('')}
+                    className={`px-3 py-2.5 rounded-xl text-xs font-bold border text-left cursor-pointer transition-all flex items-center gap-2 ${
+                      pickedPointOfContact === ''
+                        ? 'bg-stone-900 text-white border-stone-900 shadow-xs'
+                        : 'bg-stone-50 hover:bg-stone-100 text-stone-600 border-stone-200'
+                    }`}
+                  >
+                    <span>Unassigned (Clear)</span>
+                  </button>
+                </div>
+              )}
+            </div>
+          )}
 
           {activeTab === 'funnelStage' && (
             <div className="space-y-4">

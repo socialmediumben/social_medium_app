@@ -41,6 +41,7 @@ export interface MemberProfile {
   photoAlbumUrl?: string;
   staffNotes?: string;
   minor?: MinorStatus;
+  pointOfContact?: string;
   specialInterests?: string[];
 }
 
@@ -684,6 +685,7 @@ export interface RetentionParticipant {
   pinnedNote: string;
   minor: MinorStatus;
   isMinor: boolean;
+  pointOfContact?: string;
   specialInterests: string[];
   interests: string[];
   customInterests?: string;
@@ -766,6 +768,7 @@ export interface RetentionUpdateInput {
   photoAlbumUrl?: string;
   staffNotes?: string;
   minor?: MinorStatus;
+  pointOfContact?: string;
   specialInterests?: string[];
   logOutreach?: boolean;
   outreachChannel?: 'text' | 'call' | 'email' | 'in_person' | 'other';
@@ -792,6 +795,7 @@ export interface RetentionBulkUpdateInput {
   verified?: VerifiedStatus | '';
   funnelStage?: FunnelStage;
   minor?: MinorStatus;
+  pointOfContact?: string;
   leadStatus?: LeadStatus;
   cooldownDays?: number;
   clearCooldown?: boolean;
@@ -863,6 +867,7 @@ export interface CreateStaffParticipantInput {
   phone?: string;
   verified?: VerifiedStatus | '';
   minor?: MinorStatus;
+  pointOfContact?: string;
   funnelStage?: FunnelStage;
   interests?: string[];
   specialInterests?: string[];

@@ -46,6 +46,7 @@ interface CreateParticipantModalProps {
   existingParticipants: RetentionParticipant[];
   selfInterestOptions: SpecialInterestOption[];
   specialInterestOptions: SpecialInterestOption[];
+  pointOfContactOptions: SpecialInterestOption[];
   staffDisplayName: string;
   defaultStaffSystemUserId?: string;
   systemUsers: NeonSystemUser[];
@@ -64,6 +65,7 @@ export function CreateParticipantModal({
   existingParticipants,
   selfInterestOptions,
   specialInterestOptions,
+  pointOfContactOptions,
   staffDisplayName,
   defaultStaffSystemUserId,
   systemUsers,
@@ -79,6 +81,7 @@ export function CreateParticipantModal({
   const [phone, setPhone] = useState('');
   const [verified, setVerified] = useState<VerifiedStatus | ''>('Known');
   const [minor, setMinor] = useState<MinorStatus>('');
+  const [pointOfContact, setPointOfContact] = useState<string>('');
   const [funnelStage, setFunnelStage] = useState<FunnelStage>('');
   const [selectedInterests, setSelectedInterests] = useState<string[]>([]);
   const [selectedSpecialInterests, setSelectedSpecialInterests] = useState<string[]>([]);
@@ -124,6 +127,7 @@ export function CreateParticipantModal({
     setPhone(prePhone);
     setVerified('Known');
     setMinor('');
+    setPointOfContact('');
     setFunnelStage('');
     setSelectedInterests([]);
     setSelectedSpecialInterests([]);
@@ -218,6 +222,7 @@ export function CreateParticipantModal({
         phone: phone.trim() || undefined,
         verified,
         minor,
+        pointOfContact: pointOfContact || undefined,
         funnelStage,
         interests: selectedInterests,
         specialInterests: selectedSpecialInterests,
@@ -508,7 +513,7 @@ export function CreateParticipantModal({
                   Intake &amp; Makerspace Details
                 </p>
 
-                <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+                <div className={`grid grid-cols-1 ${pointOfContactOptions.length > 0 ? 'sm:grid-cols-2 lg:grid-cols-4' : 'sm:grid-cols-3'} gap-2.5`}>
                   <div>
                     <label className="block text-[10px] font-bold uppercase tracking-wider text-stone-500 mb-1">
                       Verified
@@ -557,6 +562,26 @@ export function CreateParticipantModal({
                       <option value="Leader">Leader</option>
                     </select>
                   </div>
+
+                  {pointOfContactOptions.length > 0 && (
+                    <div>
+                      <label className="block text-[10px] font-bold uppercase tracking-wider text-stone-500 mb-1">
+                        Point of Contact
+                      </label>
+                      <select
+                        value={pointOfContact}
+                        onChange={(e) => setPointOfContact(e.target.value)}
+                        className="w-full px-2.5 py-1.5 rounded-lg border border-stone-200 bg-white text-xs font-semibold text-stone-800 cursor-pointer"
+                      >
+                        <option value="">Unassigned</option>
+                        {pointOfContactOptions.map((opt) => (
+                          <option key={opt.id || opt.name} value={opt.name}>
+                            {opt.name}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                  )}
                 </div>
 
                 {/* Interests Pills */}

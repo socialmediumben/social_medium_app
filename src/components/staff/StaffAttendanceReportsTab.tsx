@@ -118,13 +118,15 @@ type ListSortKey =
   | 'club_most'
   | 'club_az'
   | 'interests_most'
-  | 'interests_az';
+  | 'interests_az'
+  | 'point_of_contact';
 type OutreachChannel = 'text' | 'call' | 'email' | 'in_person';
 
 type PreviewFieldKey =
   | 'verified'
   | 'funnelStage'
   | 'minor'
+  | 'pointOfContact'
   | 'interests'
   | 'specialInterests'
   | 'bubbles'
@@ -136,6 +138,7 @@ const DEFAULT_PREVIEW_FIELDS: Record<PreviewFieldKey, boolean> = {
   verified: true,
   funnelStage: true,
   minor: true,
+  pointOfContact: true,
   interests: false,
   specialInterests: true,
   bubbles: true,
@@ -148,6 +151,7 @@ const COMPACT_PREVIEW_FIELDS: Record<PreviewFieldKey, boolean> = {
   verified: true,
   funnelStage: true,
   minor: false,
+  pointOfContact: true,
   interests: false,
   specialInterests: true,
   bubbles: true,
@@ -164,6 +168,7 @@ const PREVIEW_FIELD_DEFS: Array<{
   { key: 'verified', label: 'Verified', hint: 'Known / Unknown inline toggle' },
   { key: 'funnelStage', label: 'Funnel Stage', hint: 'Funnel stage inline dropdown' },
   { key: 'minor', label: 'Minor', hint: 'Minor status inline dropdown' },
+  { key: 'pointOfContact', label: 'Point of Contact', hint: 'Assigned staff member inline dropdown' },
   { key: 'interests', label: 'Interests', hint: 'Self-selected & Custom Interests preview' },
   { key: 'specialInterests', label: 'Special Interests', hint: 'Staff Special Interests pills & quick edit' },
   { key: 'bubbles', label: 'Bubbles', hint: 'Buddy Bubble friends & staff Secret Bubble links' },
@@ -229,6 +234,13 @@ function minorBadgeClasses(minor: MinorStatus): string {
     default:
       return 'bg-stone-100 text-stone-500 border-stone-200';
   }
+}
+
+function pointOfContactBadgeClasses(poc?: string): string {
+  if (poc && poc.trim()) {
+    return 'bg-teal-50 text-teal-800 border-teal-200';
+  }
+  return 'bg-stone-100 text-stone-500 border-stone-200';
 }
 
 const DEFAULT_MESSAGE_TEMPLATES: RetentionMessageTemplate[] = [
@@ -590,6 +602,7 @@ export function StaffAttendanceReportsTab({
     isContactsMode ? 'all' : 'exclude_minors'
   );
   const [funnelFilter, setFunnelFilter] = useState<FunnelFilter>('All');
+  const [pointOfContactFilter, setPointOfContactFilter] = useState<string>('All');
   const [specialInterestFilter, setSpecialInterestFilter] = useState<string>('All');
   const [interestFilterPresence, setInterestFilterPresence] = useState<'all' | 'has_any' | 'none'>('all');
   const [selectedFilterInterests, setSelectedFilterInterests] = useState<string[]>([]);
@@ -610,7 +623,25 @@ export function StaffAttendanceReportsTab({
     useState<Record<PreviewFieldKey, boolean>>(DEFAULT_PREVIEW_FIELDS);
   const [isPreviewFieldsOpen, setIsPreviewFieldsOpen] = useState<boolean>(false);
 
-  // Live Neon Interests (Field 81) & Special Interests (Field 132) options from StaffDataContext
+  // Live Neon Interests (Field 81), Special Interests (Field 132), & Point of Contact options from StaffDataContext
+  const pointOfContactOptions = useMemo<SpecialInterestOption[]>(() => {
+    const base: SpecialInterestOption[] = Array.isArray(
+      sharedContacts.fieldMeta?.pointOfContact?.options
+    )
+      ? sharedContacts.fieldMeta.pointOfContact.options
+      : [];
+    const seen = new Set(base.map((o) => o.name.toLowerCase()));
+    const merged = [...base];
+    for (const p of sharedContacts.participants || []) {
+      const poc = (p.pointOfContact || '').trim();
+      if (poc && !seen.has(poc.toLowerCase())) {
+        seen.add(poc.toLowerCase());
+        merged.push({ id: poc, name: poc });
+      }
+    }
+    return merged;
+  }, [sharedContacts.fieldMeta, sharedContacts.participants]);
+
   const selfInterestOptions = useMemo<SpecialInterestOption[]>(() => {
     const opts = sharedContacts.fieldMeta?.interests?.options;
     return Array.isArray(opts) && opts.length > 0 ? opts : NEON_INTEREST_OPTIONS;
@@ -1027,6 +1058,7 @@ export function StaffAttendanceReportsTab({
     verifiedFilter,
     minorFilter,
     funnelFilter,
+    pointOfContactFilter,
     specialInterestFilter,
     interestFilterPresence,
     selectedFilterInterests,
@@ -1890,6 +1922,21 @@ export function StaffAttendanceReportsTab({
     return filterBarInterestOptions.filter((opt) => opt.name.toLowerCase().includes(q));
   }, [filterBarInterestOptions, filterInterestSearch]);
 
+  const pointOfContactCounts = useMemo(() => {
+    const byStaff: Record<string, number> = {};
+    let unassigned = 0;
+    for (const p of queueParticipants) {
+      const poc = (p.pointOfContact || '').trim();
+      if (!poc) {
+        unassigned++;
+      } else {
+        const key = poc.toLowerCase();
+        byStaff[key] = (byStaff[key] || 0) + 1;
+      }
+    }
+    return { byStaff, unassigned };
+  }, [queueParticipants]);
+
   const filteredParticipants = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
     const selectedFilterLower = selectedFilterInterests.map((s) => s.toLowerCase());
@@ -1900,6 +1947,14 @@ export function StaffAttendanceReportsTab({
       if (funnelFilter !== 'All') {
         if (funnelFilter === 'Untagged' && p.funnelStage !== '') return false;
         if (funnelFilter !== 'Untagged' && p.funnelStage !== funnelFilter) return false;
+      }
+      if (pointOfContactFilter !== 'All') {
+        const poc = (p.pointOfContact || '').trim();
+        if (pointOfContactFilter === 'Unassigned') {
+          if (poc !== '') return false;
+        } else if (poc.toLowerCase() !== pointOfContactFilter.toLowerCase()) {
+          return false;
+        }
       }
       if (funnelFilter === 'Special Interests' && specialInterestFilter !== 'All') {
         if (specialInterestFilter === 'None') {
@@ -1948,6 +2003,7 @@ export function StaffAttendanceReportsTab({
           p.staffNotes,
           p.pinnedNote,
           p.funnelStage,
+          p.pointOfContact || '',
           p.accountId,
           p.tapCard || '',
           p.customInterests || '',
@@ -2025,6 +2081,15 @@ export function StaffAttendanceReportsTab({
           const cmp = aKey.localeCompare(bKey);
           if (cmp !== 0) return cmp;
         }
+      } else if (listSort === 'point_of_contact') {
+        const aPoc = (a.pointOfContact || '').trim();
+        const bPoc = (b.pointOfContact || '').trim();
+        if (aPoc && !bPoc) return -1;
+        if (!aPoc && bPoc) return 1;
+        if (aPoc && bPoc) {
+          const cmp = aPoc.localeCompare(bPoc);
+          if (cmp !== 0) return cmp;
+        }
       }
       return a.name.localeCompare(b.name);
     });
@@ -2032,6 +2097,7 @@ export function StaffAttendanceReportsTab({
     queueParticipants,
     verifiedFilter,
     funnelFilter,
+    pointOfContactFilter,
     specialInterestFilter,
     isOutreachMode,
     interestFilterPresence,
@@ -3323,6 +3389,27 @@ export function StaffAttendanceReportsTab({
               {isContactsMode && <option value="Nope">Funnel: Nope</option>}
             </select>
 
+            <select
+              aria-label="Filter by Point of Contact"
+              value={pointOfContactFilter}
+              onChange={(e) => setPointOfContactFilter(e.target.value)}
+              className={`px-3 py-2 rounded-xl border text-xs focus:outline-none focus:ring-2 cursor-pointer ${
+                pointOfContactFilter !== 'All'
+                  ? 'border-teal-300 bg-teal-50 text-teal-900 font-bold focus:ring-teal-500/30'
+                  : 'border-stone-200 bg-white font-semibold text-stone-700 focus:ring-indigo-500/30'
+              }`}
+            >
+              <option value="All">Point of Contact: All</option>
+              {pointOfContactOptions.map((opt) => (
+                <option key={opt.id || opt.name} value={opt.name}>
+                  👤 {opt.name} ({pointOfContactCounts.byStaff[opt.name.toLowerCase()] || 0})
+                </option>
+              ))}
+              <option value="Unassigned">
+                Unassigned ({pointOfContactCounts.unassigned})
+              </option>
+            </select>
+
             {funnelFilter === 'Special Interests' && (
               <select
                 aria-label="Filter by Special Interest"
@@ -3624,6 +3711,7 @@ export function StaffAttendanceReportsTab({
               {needsAllAccounts && <option value="most_checkins">Sort: Most Check-Ins</option>}
               <option value="interests_most">Sort: Most Interests First</option>
               <option value="interests_az">Sort: Interests (A–Z)</option>
+              <option value="point_of_contact">Sort: Point of Contact (A–Z)</option>
               <option value="name">Sort: Name (A–Z)</option>
             </select>
 
@@ -3666,6 +3754,7 @@ export function StaffAttendanceReportsTab({
                       verified: true,
                       funnelStage: true,
                       minor: true,
+                      pointOfContact: true,
                       interests: true,
                       specialInterests: true,
                       bubbles: true,
@@ -4031,6 +4120,13 @@ export function StaffAttendanceReportsTab({
                 >
                   <Star className="w-3.5 h-3.5 fill-stone-950" />
                   <span>Special Interests</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setBulkEditModalTab('pointOfContact')}
+                  className="px-2.5 py-1.5 rounded-xl bg-teal-500/25 hover:bg-teal-500/40 text-teal-100 border border-teal-400/40 text-xs font-bold cursor-pointer transition-colors"
+                >
+                  Point of Contact
                 </button>
                 <button
                   type="button"
@@ -4769,6 +4865,46 @@ export function StaffAttendanceReportsTab({
                       </select>
                     )}
 
+                    {/* Inline Point of Contact Selector */}
+                    {previewFields.pointOfContact && (
+                      <select
+                        aria-label={`Point of Contact for ${p.name}`}
+                        disabled={isSaving}
+                        value={p.pointOfContact || ''}
+                        onChange={(e) => {
+                          const nextPoc = e.target.value;
+                          handleQuickUpdate(
+                            p,
+                            { pointOfContact: nextPoc },
+                            nextPoc
+                              ? `Assigned Point of Contact "${nextPoc}" to ${p.name} in Neon One.`
+                              : `Cleared Point of Contact for ${p.name}.`
+                          );
+                        }}
+                        title={
+                          p.pointOfContact
+                            ? `Point of Contact: ${p.pointOfContact}`
+                            : 'Assign a staff member as Point of Contact'
+                        }
+                        className={`px-2 py-1.5 rounded-xl text-xs font-bold border cursor-pointer focus:outline-none focus:ring-2 focus:ring-teal-500/30 disabled:opacity-50 max-w-[165px] ${pointOfContactBadgeClasses(
+                          p.pointOfContact
+                        )}`}
+                      >
+                        <option value="" className="bg-white text-stone-800">
+                          POC: Unassigned
+                        </option>
+                        {pointOfContactOptions.map((opt) => (
+                          <option
+                            key={opt.id || opt.name}
+                            value={opt.name}
+                            className="bg-white text-stone-800"
+                          >
+                            POC: {opt.name}
+                          </option>
+                        ))}
+                      </select>
+                    )}
+
                     {/* Quick Staff Notes Button */}
                     {previewFields.notes && (
                       <button
@@ -4970,6 +5106,7 @@ export function StaffAttendanceReportsTab({
                     {(!previewFields.verified ||
                       !previewFields.funnelStage ||
                       !previewFields.minor ||
+                      !previewFields.pointOfContact ||
                       !previewFields.photoAlbum ||
                       !previewFields.outreachActivity) && (
                       <div className="p-3 rounded-xl bg-white border border-indigo-200/70 flex flex-wrap items-center justify-between gap-2.5">
@@ -5042,6 +5179,40 @@ export function StaffAttendanceReportsTab({
                               {MINOR_OPTIONS.map((opt) => (
                                 <option key={opt.value || 'untagged'} value={opt.value} className="bg-white text-stone-800">
                                   {opt.label}
+                                </option>
+                              ))}
+                            </select>
+                          )}
+
+                          {!previewFields.pointOfContact && (
+                            <select
+                              aria-label={`Point of Contact for ${p.name} (expanded)`}
+                              disabled={isSaving}
+                              value={p.pointOfContact || ''}
+                              onChange={(e) => {
+                                const nextPoc = e.target.value;
+                                handleQuickUpdate(
+                                  p,
+                                  { pointOfContact: nextPoc },
+                                  nextPoc
+                                    ? `Assigned Point of Contact "${nextPoc}" to ${p.name} in Neon One.`
+                                    : `Cleared Point of Contact for ${p.name}.`
+                                );
+                              }}
+                              className={`px-2.5 py-1.5 rounded-xl text-xs font-bold border cursor-pointer disabled:opacity-50 ${pointOfContactBadgeClasses(
+                                p.pointOfContact
+                              )}`}
+                            >
+                              <option value="" className="bg-white text-stone-800">
+                                POC: Unassigned
+                              </option>
+                              {pointOfContactOptions.map((opt) => (
+                                <option
+                                  key={opt.id || opt.name}
+                                  value={opt.name}
+                                  className="bg-white text-stone-800"
+                                >
+                                  POC: {opt.name}
                                 </option>
                               ))}
                             </select>
@@ -6296,6 +6467,37 @@ export function StaffAttendanceReportsTab({
                       </option>
                     ))}
                   </select>
+
+                  <select
+                    aria-label="Participant Point of Contact"
+                    value={drawerParticipant.pointOfContact || ''}
+                    onChange={(e) => {
+                      const nextPoc = e.target.value;
+                      handleQuickUpdate(
+                        drawerParticipant,
+                        { pointOfContact: nextPoc },
+                        nextPoc
+                          ? `Assigned Point of Contact "${nextPoc}".`
+                          : 'Cleared Point of Contact.'
+                      );
+                    }}
+                    className={`px-2.5 py-1.5 rounded-xl text-xs font-bold border cursor-pointer ${pointOfContactBadgeClasses(
+                      drawerParticipant.pointOfContact
+                    )}`}
+                  >
+                    <option value="" className="bg-white text-stone-800">
+                      POC: Unassigned
+                    </option>
+                    {pointOfContactOptions.map((opt) => (
+                      <option
+                        key={opt.id || opt.name}
+                        value={opt.name}
+                        className="bg-white text-stone-800"
+                      >
+                        POC: {opt.name}
+                      </option>
+                    ))}
+                  </select>
                 </div>
 
                 {drawerParticipant.photoAlbumUrl ? (
@@ -6975,6 +7177,7 @@ export function StaffAttendanceReportsTab({
           selectedParticipants={selectedParticipantsList}
           initialTab={bulkEditModalTab}
           specialInterestOptions={specialInterestOptions}
+          pointOfContactOptions={pointOfContactOptions}
           staffDisplayName={staffDisplayName}
           staffSystemUserId={staffSystemUserId}
           onSpecialInterestOptionsUpdated={setSpecialInterestOptions}
@@ -6992,6 +7195,7 @@ export function StaffAttendanceReportsTab({
         existingParticipants={participants}
         selfInterestOptions={selfInterestOptions}
         specialInterestOptions={specialInterestOptions}
+        pointOfContactOptions={pointOfContactOptions}
         staffDisplayName={staffDisplayName}
         defaultStaffSystemUserId={staffSystemUserId}
         systemUsers={neonSystemUsers}

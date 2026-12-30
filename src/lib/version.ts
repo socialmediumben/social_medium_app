@@ -1,4 +1,4 @@
-export const APP_VERSION = '5.22.0';
+export const APP_VERSION = '5.23.0';
 
 export interface ChangelogRelease {
   version: string;
@@ -8,6 +8,16 @@ export interface ChangelogRelease {
 }
 
 export const CHANGELOG: ChangelogRelease[] = [
+  {
+    version: '5.23.0',
+    date: '2026-12-30',
+    title: 'Staff Reports "Point of Contact" Assignment, Filtering & Bulk Edit',
+    changes: [
+      'Dynamic Neon One "Point of Contact" Integration (/staff?tab=retention, outreach, contacts): Automatically discovers the "Point of Contact" custom field and its staff radio options from Neon One, displaying and syncing assignments live across Retention Reports, Outreach Reports, and the Contacts Directory.',
+      'Filter & Sort by Point of Contact: Filter any report by a specific staff member (with live counts per staff option), Unassigned accounts, or All, search by assigned staff name, and sort lists A–Z by Point of Contact.',
+      'Inline Editing, Bulk Assignment & New Account Intake: Assign or clear a customer\'s Point of Contact directly from each report row (toggleable in Row Fields), inside the Google Voice Outreach drawer, in bulk for up to 200 selected accounts via Bulk Edit, or when creating a new participant account on tours.',
+    ],
+  },
   {
     version: '5.22.0',
     date: '2026-12-30',
