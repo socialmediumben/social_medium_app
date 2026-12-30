@@ -1,4 +1,4 @@
-export const APP_VERSION = '5.21.0';
+export const APP_VERSION = '5.22.0';
 
 export interface ChangelogRelease {
   version: string;
@@ -8,6 +8,16 @@ export interface ChangelogRelease {
 }
 
 export const CHANGELOG: ChangelogRelease[] = [
+  {
+    version: '5.22.0',
+    date: '2026-12-30',
+    title: 'Activity Ledger Multi-Keyword In/Out Filters & Custom Search Chips',
+    changes: [
+      '3-State Keyword Filter Chips (/staff?tab=dashboard): Added clickable preset keyword pills (Check-In, Texted, Buddy Bucks, Club Check-In, Volunteer, Certification, and Retention Outreach) to the Activity Ledger that cycle between Off, Filter In (include only), and Filter Out (hide matching) with live activity counts.',
+      'Add Custom Keywords via Search Bar: Live search now matches subjects, types, member names, IDs, assigned staff, and notes — plus "+ Filter In" (Enter) and "− Filter Out" (Shift+Enter or leading "-") buttons save any typed phrase as a reusable custom keyword chip with one-click removal.',
+      'Smart Precedence, Any/All Matching & Persistence: Supports combining multiple Filter In chips in Any (OR) or All (AND) mode, lets specific inclusions (such as Club Check-In) override broader exclusions (Check-In), and persists custom chips & states in browser storage and saved Dashboard Presets.',
+    ],
+  },
   {
     version: '5.21.0',
     date: '2026-12-28',

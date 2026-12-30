@@ -2,6 +2,26 @@ import { NEON_PROXY_URL } from './neon';
 
 export type ToggleSeriesState = 'full' | 'avg_only' | 'ignored';
 
+export type KeywordFilterState = 'neutral' | 'include' | 'exclude';
+
+export type KeywordIncludeMatchMode = 'any' | 'all';
+
+export interface LedgerKeywordFilter {
+  keyword: string;
+  state: KeywordFilterState;
+  isCustom?: boolean;
+}
+
+export const DEFAULT_LEDGER_KEYWORD_FILTERS: LedgerKeywordFilter[] = [
+  { keyword: 'Check-In', state: 'exclude' },
+  { keyword: 'Texted', state: 'neutral' },
+  { keyword: 'Buddy Bucks', state: 'neutral' },
+  { keyword: 'Club Check-In', state: 'neutral' },
+  { keyword: 'Volunteer', state: 'neutral' },
+  { keyword: 'Certification', state: 'neutral' },
+  { keyword: 'Retention Outreach', state: 'neutral' },
+];
+
 export type DatePresetKey =
   | 'custom'
   | 'today'
@@ -116,6 +136,8 @@ export interface DashboardPresetConfig {
   tableFilters?: {
     search?: string;
     exclude?: string;
+    keywordFilters?: LedgerKeywordFilter[];
+    includeMatchMode?: KeywordIncludeMatchMode;
     status?: string;
     priority?: string;
     type?: string;
@@ -173,7 +195,8 @@ export const SECTION_DOCS: Record<SectionHelpKey, SectionHelpDoc> = {
     title: 'Activity Ledger',
     summary: 'Granular searchable table of Neon CRM activity records (excluding Store Self-Checkout records).',
     bullets: [
-      { label: 'Exclusion Filter', text: 'Defaults to excluding "Check-In" so staff task notes stay front and center. Clear the box to view check-ins.' },
+      { label: 'Keyword Filter Chips (In / Out)', text: 'Click any preset or custom keyword chip (Check-In, Texted, Buddy Bucks, etc.) to cycle between Off, Filter In (only show matching), and Filter Out (hide matching). Defaults to filtering out "Check-In".' },
+      { label: 'Search & Custom Keywords', text: 'Type in the search bar to filter live across subjects, types, member names, staff, and notes — or click "+ Filter In" / "− Filter Out" (Enter / Shift+Enter) to save any custom keyword as a reusable toggle chip.' },
       { label: 'Inline Column Filters & Sorting', text: 'Filter directly by Type, Member ID, Assigned Staff, Status, Priority, and Date Range, or click any column header to sort.' },
       { label: 'Details & CSV Export', text: 'Open any row to read full notes or export the currently filtered view to CSV.' },
     ],
@@ -230,6 +253,143 @@ export function cycleSeriesState(current?: ToggleSeriesState): ToggleSeriesState
   if (!current || current === 'full') return 'avg_only';
   if (current === 'avg_only') return 'ignored';
   return 'full';
+}
+
+export function cycleKeywordFilterState(current?: KeywordFilterState): KeywordFilterState {
+  if (!current || current === 'neutral') return 'include';
+  if (current === 'include') return 'exclude';
+  return 'neutral';
+}
+
+export function matchesLedgerKeyword(
+  activity: DashboardActivity,
+  keyword: string
+): boolean {
+  const kw = keyword.trim().toLowerCase();
+  if (!kw) return false;
+
+  const subjectLower = (activity['Activity Subject'] || '').toLowerCase();
+  const typeLower = (activity['Activity Type'] || '').toLowerCase();
+
+  // Check-In / Club Check-In match Subject + Type so notes mentioning "last check-in"
+  // on unrelated outreach logs aren't accidentally excluded.
+  if (kw === 'check-in' || kw === 'club check-in') {
+    return subjectLower.includes(kw) || typeLower.includes(kw);
+  }
+
+  const notesLower = (activity['Activity Note'] || '').toLowerCase();
+  const clientLower = (activity['Client Name'] || '').toLowerCase();
+  const staffLower = (activity['Created By'] || '').toLowerCase();
+  const accountIdLower = String(activity['Account ID'] || activity['Client ID'] || '').toLowerCase();
+
+  return (
+    subjectLower.includes(kw) ||
+    typeLower.includes(kw) ||
+    notesLower.includes(kw) ||
+    clientLower.includes(kw) ||
+    staffLower.includes(kw) ||
+    accountIdLower.includes(kw)
+  );
+}
+
+export function evaluateLedgerKeywordFilters(
+  activity: DashboardActivity,
+  keywordFilters: LedgerKeywordFilter[],
+  includeMatchMode: KeywordIncludeMatchMode = 'any'
+): boolean {
+  const includeFilters = keywordFilters.filter((f) => f.state === 'include' && f.keyword.trim());
+  const excludeFilters = keywordFilters.filter((f) => f.state === 'exclude' && f.keyword.trim());
+
+  const matchedIncludes: string[] = [];
+  if (includeFilters.length > 0) {
+    for (const f of includeFilters) {
+      if (matchesLedgerKeyword(activity, f.keyword)) {
+        matchedIncludes.push(f.keyword.trim().toLowerCase());
+      }
+    }
+    if (includeMatchMode === 'all') {
+      if (matchedIncludes.length !== includeFilters.length) return false;
+    } else if (matchedIncludes.length === 0) {
+      return false;
+    }
+  }
+
+  if (excludeFilters.length > 0) {
+    for (const f of excludeFilters) {
+      const exKw = f.keyword.trim().toLowerCase();
+      // If a more-specific Include filter explicitly contains this excluded keyword
+      // (e.g. "Club Check-In" included while "Check-In" is excluded), let the specific include win.
+      const overriddenByInclude = matchedIncludes.some(
+        (incKw) => incKw !== exKw && incKw.includes(exKw)
+      );
+      if (overriddenByInclude) continue;
+      if (matchesLedgerKeyword(activity, f.keyword)) {
+        return false;
+      }
+    }
+  }
+
+  return true;
+}
+
+export function normalizeLedgerKeywordFilters(
+  saved?: LedgerKeywordFilter[] | null
+): LedgerKeywordFilter[] {
+  const defaultMap = new Map(
+    DEFAULT_LEDGER_KEYWORD_FILTERS.map((f) => [f.keyword.toLowerCase(), f])
+  );
+  if (!Array.isArray(saved) || saved.length === 0) {
+    return DEFAULT_LEDGER_KEYWORD_FILTERS.map((f) => ({ ...f }));
+  }
+
+  const validStates = new Set<KeywordFilterState>(['neutral', 'include', 'exclude']);
+  const savedByLower = new Map<string, LedgerKeywordFilter>();
+  const customList: LedgerKeywordFilter[] = [];
+
+  for (const item of saved) {
+    if (!item || typeof item.keyword !== 'string') continue;
+    const clean = item.keyword.trim();
+    if (!clean) continue;
+    const lower = clean.toLowerCase();
+    const state: KeywordFilterState = validStates.has(item.state) ? item.state : 'neutral';
+    if (savedByLower.has(lower)) continue;
+
+    if (defaultMap.has(lower)) {
+      savedByLower.set(lower, {
+        keyword: defaultMap.get(lower)!.keyword,
+        state,
+        isCustom: false,
+      });
+    } else {
+      const entry: LedgerKeywordFilter = { keyword: clean, state, isCustom: true };
+      savedByLower.set(lower, entry);
+      customList.push(entry);
+    }
+  }
+
+  const mergedDefaults = DEFAULT_LEDGER_KEYWORD_FILTERS.map((def) => {
+    const existing = savedByLower.get(def.keyword.toLowerCase());
+    return existing ? { ...existing, isCustom: false } : { ...def };
+  });
+
+  return [...mergedDefaults, ...customList];
+}
+
+export function buildKeywordFiltersFromLegacyExclude(excludeStr?: string): LedgerKeywordFilter[] {
+  const clean = (excludeStr || '').trim();
+  const base = DEFAULT_LEDGER_KEYWORD_FILTERS.map((f) => ({
+    ...f,
+    state: 'neutral' as KeywordFilterState,
+  }));
+  if (!clean) return base;
+
+  const lower = clean.toLowerCase();
+  const existing = base.find((f) => f.keyword.toLowerCase() === lower);
+  if (existing) {
+    existing.state = 'exclude';
+    return base;
+  }
+  return [...base, { keyword: clean, state: 'exclude', isCustom: true }];
 }
 
 export function formatChartDateWithDOW(dateStr?: string): string {
@@ -488,6 +648,42 @@ export function saveClubStateMap(map: Record<string, ToggleSeriesState>): void {
   if (typeof window === 'undefined') return;
   try {
     localStorage.setItem('neon_club_states', JSON.stringify(map));
+  } catch {}
+}
+
+export function loadLedgerKeywordFilters(): LedgerKeywordFilter[] {
+  if (typeof window === 'undefined') {
+    return DEFAULT_LEDGER_KEYWORD_FILTERS.map((f) => ({ ...f }));
+  }
+  try {
+    const saved = localStorage.getItem('sm_ledger_keyword_filters');
+    if (saved) {
+      return normalizeLedgerKeywordFilters(JSON.parse(saved));
+    }
+  } catch {}
+  return DEFAULT_LEDGER_KEYWORD_FILTERS.map((f) => ({ ...f }));
+}
+
+export function saveLedgerKeywordFilters(filters: LedgerKeywordFilter[]): void {
+  if (typeof window === 'undefined') return;
+  try {
+    localStorage.setItem('sm_ledger_keyword_filters', JSON.stringify(filters));
+  } catch {}
+}
+
+export function loadLedgerIncludeMatchMode(): KeywordIncludeMatchMode {
+  if (typeof window === 'undefined') return 'any';
+  try {
+    const saved = localStorage.getItem('sm_ledger_include_match_mode');
+    if (saved === 'all' || saved === 'any') return saved;
+  } catch {}
+  return 'any';
+}
+
+export function saveLedgerIncludeMatchMode(mode: KeywordIncludeMatchMode): void {
+  if (typeof window === 'undefined') return;
+  try {
+    localStorage.setItem('sm_ledger_include_match_mode', mode);
   } catch {}
 }
 

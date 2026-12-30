@@ -18,9 +18,6 @@ import {
   Users,
   Sparkles,
   ClipboardList,
-  Search,
-  Ban,
-  Download,
   ChevronLeft,
   ChevronRight,
   ArrowUpDown,
@@ -37,6 +34,7 @@ import { useDevMode } from '@/context/DevModeContext';
 import { useStaffData } from '@/context/StaffDataContext';
 import {
   CLUB_CHART_PALETTE,
+  DEFAULT_LEDGER_KEYWORD_FILTERS,
   DOW_KEYS,
   DOW_LABELS,
   DOW_ORDER,
@@ -45,10 +43,15 @@ import {
   DashboardPresetConfig,
   DateRangeFilter,
   EMPTY_DATE_FILTER,
+  KeywordIncludeMatchMode,
+  LedgerKeywordFilter,
   STAFF_CHART_PALETTE,
   SectionHelpKey,
   ToggleSeriesState,
+  buildKeywordFiltersFromLegacyExclude,
+  cycleKeywordFilterState,
   cycleSeriesState,
+  evaluateLedgerKeywordFilters,
   extractStaffNames,
   fetchDashboardEvents,
   formatChartDateWithDOW,
@@ -57,14 +60,21 @@ import {
   getWeekStartDate,
   loadClubStateMap,
   loadDowStateMap,
+  loadLedgerIncludeMatchMode,
+  loadLedgerKeywordFilters,
   loadStaffStateMap,
+  matchesLedgerKeyword,
+  normalizeLedgerKeywordFilters,
   saveClubStateMap,
   saveDowStateMap,
+  saveLedgerIncludeMatchMode,
+  saveLedgerKeywordFilters,
   saveStaffStateMap,
 } from '@/lib/staff-dashboard';
 import { ChartCanvas } from './dashboard/ChartCanvas';
 import { DateRangeControls } from './dashboard/DateRangeControls';
 import { SeriesToggleCard } from './dashboard/SeriesToggleCard';
+import { LedgerKeywordFilterBar } from './dashboard/LedgerKeywordFilterBar';
 import {
   ActivityDetailModal,
   DashboardSettingsModal,
@@ -166,7 +176,12 @@ export function StaffDashboardTab() {
 
   // Activity Ledger filter, sort, pagination state
   const [tableSearch, setTableSearch] = useState('');
-  const [tableExclude, setTableExclude] = useState('Check-In');
+  const [keywordFilters, setKeywordFilters] = useState<LedgerKeywordFilter[]>(() =>
+    loadLedgerKeywordFilters()
+  );
+  const [includeMatchMode, setIncludeMatchMode] = useState<KeywordIncludeMatchMode>(() =>
+    loadLedgerIncludeMatchMode()
+  );
   const [filterType, setFilterType] = useState('');
   const [filterMemberId, setFilterMemberId] = useState('');
   const [filterAssignedTo, setFilterAssignedTo] = useState('');
@@ -300,6 +315,77 @@ export function StaffDashboardTab() {
     });
   };
 
+  // ─── Activity Ledger Keyword Filter Handlers ────────────────────────────────
+
+  const handleToggleKeyword = (keyword: string) => {
+    const lower = keyword.toLowerCase();
+    setKeywordFilters((prev) => {
+      const next = prev.map((f) =>
+        f.keyword.toLowerCase() === lower
+          ? { ...f, state: cycleKeywordFilterState(f.state) }
+          : f
+      );
+      saveLedgerKeywordFilters(next);
+      return next;
+    });
+    setCurrentPage(1);
+  };
+
+  const handleAddKeyword = (keyword: string, state: 'include' | 'exclude') => {
+    const clean = keyword.trim();
+    if (!clean) return;
+    const lower = clean.toLowerCase();
+    setKeywordFilters((prev) => {
+      const exists = prev.some((f) => f.keyword.toLowerCase() === lower);
+      const next = exists
+        ? prev.map((f) => (f.keyword.toLowerCase() === lower ? { ...f, state } : f))
+        : [...prev, { keyword: clean, state, isCustom: true }];
+      saveLedgerKeywordFilters(next);
+      return next;
+    });
+    setCurrentPage(1);
+  };
+
+  const handleRemoveKeyword = (keyword: string) => {
+    const lower = keyword.toLowerCase();
+    setKeywordFilters((prev) => {
+      const next = prev.filter((f) => f.keyword.toLowerCase() !== lower);
+      saveLedgerKeywordFilters(next);
+      return next;
+    });
+    setCurrentPage(1);
+  };
+
+  const handleClearAllKeywordStates = () => {
+    setKeywordFilters((prev) => {
+      const next = prev.map((f) => ({ ...f, state: 'neutral' as const }));
+      saveLedgerKeywordFilters(next);
+      return next;
+    });
+    setCurrentPage(1);
+  };
+
+  const handleResetDefaultKeywordStates = () => {
+    const defaultMap = new Map(
+      DEFAULT_LEDGER_KEYWORD_FILTERS.map((d) => [d.keyword.toLowerCase(), d.state])
+    );
+    setKeywordFilters((prev) => {
+      const next = prev.map((f) => ({
+        ...f,
+        state: defaultMap.get(f.keyword.toLowerCase()) ?? ('neutral' as const),
+      }));
+      saveLedgerKeywordFilters(next);
+      return next;
+    });
+    setCurrentPage(1);
+  };
+
+  const handleIncludeMatchModeChange = (mode: KeywordIncludeMatchMode) => {
+    setIncludeMatchMode(mode);
+    saveLedgerIncludeMatchMode(mode);
+    setCurrentPage(1);
+  };
+
   // ─── Preset Config Serialization ────────────────────────────────────────────
 
   const getCurrentPresetConfig = useCallback((): DashboardPresetConfig => {
@@ -319,7 +405,12 @@ export function StaffDashboardTab() {
       clubStateMap: { ...clubStateMap },
       tableFilters: {
         search: tableSearch,
-        exclude: tableExclude,
+        exclude: keywordFilters
+          .filter((f) => f.state === 'exclude')
+          .map((f) => f.keyword)
+          .join(', '),
+        keywordFilters: keywordFilters.map((f) => ({ ...f })),
+        includeMatchMode,
         status: filterStatus,
         priority: filterPriority,
         type: filterType,
@@ -338,7 +429,8 @@ export function StaffDashboardTab() {
     staffStateMap,
     clubStateMap,
     tableSearch,
-    tableExclude,
+    keywordFilters,
+    includeMatchMode,
     filterStatus,
     filterPriority,
     filterType,
@@ -394,7 +486,22 @@ export function StaffDashboardTab() {
 
       if (config.tableFilters) {
         setTableSearch(config.tableFilters.search || '');
-        setTableExclude(config.tableFilters.exclude !== undefined ? config.tableFilters.exclude : 'Check-In');
+        if (Array.isArray(config.tableFilters.keywordFilters)) {
+          const normalized = normalizeLedgerKeywordFilters(config.tableFilters.keywordFilters);
+          setKeywordFilters(normalized);
+          saveLedgerKeywordFilters(normalized);
+        } else if (config.tableFilters.exclude !== undefined) {
+          const migrated = buildKeywordFiltersFromLegacyExclude(config.tableFilters.exclude);
+          setKeywordFilters(migrated);
+          saveLedgerKeywordFilters(migrated);
+        }
+        if (
+          config.tableFilters.includeMatchMode === 'all' ||
+          config.tableFilters.includeMatchMode === 'any'
+        ) {
+          setIncludeMatchMode(config.tableFilters.includeMatchMode);
+          saveLedgerIncludeMatchMode(config.tableFilters.includeMatchMode);
+        }
         setFilterStatus(config.tableFilters.status || '');
         setFilterPriority(config.tableFilters.priority || '');
         setFilterType(config.tableFilters.type || '');
@@ -999,25 +1106,52 @@ export function StaffDashboardTab() {
     return { types, members, staff };
   }, [activities]);
 
+  const ledgerDateActivities = useMemo(() => {
+    if (!appliedLedgerRange.after && !appliedLedgerRange.before) return activities;
+    return activities.filter((a) => {
+      const actDate = a['Activity Date'] || '';
+      if (appliedLedgerRange.after && actDate < appliedLedgerRange.after) return false;
+      if (appliedLedgerRange.before && actDate > appliedLedgerRange.before) return false;
+      return true;
+    });
+  }, [activities, appliedLedgerRange]);
+
+  const ledgerKeywordCounts = useMemo(() => {
+    const counts: Record<string, number> = {};
+    for (const f of keywordFilters) {
+      const lower = f.keyword.trim().toLowerCase();
+      if (!lower) continue;
+      let count = 0;
+      for (const a of ledgerDateActivities) {
+        if (matchesLedgerKeyword(a, f.keyword)) count++;
+      }
+      counts[lower] = count;
+    }
+    return counts;
+  }, [ledgerDateActivities, keywordFilters]);
+
   const filteredLedger = useMemo(() => {
     const searchLower = tableSearch.toLowerCase().trim();
-    const excludeLower = tableExclude.toLowerCase().trim();
 
-    const matched = activities.filter((a) => {
-      const subjectLower = (a['Activity Subject'] || '').toLowerCase();
-      const typeLower = (a['Activity Type'] || '').toLowerCase();
-
-      if (excludeLower && (subjectLower.includes(excludeLower) || typeLower.includes(excludeLower))) {
+    const matched = ledgerDateActivities.filter((a) => {
+      if (!evaluateLedgerKeywordFilters(a, keywordFilters, includeMatchMode)) {
         return false;
       }
 
       if (searchLower) {
+        const subjectLower = (a['Activity Subject'] || '').toLowerCase();
+        const typeLower = (a['Activity Type'] || '').toLowerCase();
         const notesLower = (a['Activity Note'] || '').toLowerCase();
         const clientLower = (a['Client Name'] || '').toLowerCase();
+        const staffLower = (a['Created By'] || '').toLowerCase();
+        const accountIdLower = String(a['Account ID'] || a['Client ID'] || '').toLowerCase();
         if (
           !subjectLower.includes(searchLower) &&
+          !typeLower.includes(searchLower) &&
           !notesLower.includes(searchLower) &&
-          !clientLower.includes(searchLower)
+          !clientLower.includes(searchLower) &&
+          !staffLower.includes(searchLower) &&
+          !accountIdLower.includes(searchLower)
         ) {
           return false;
         }
@@ -1035,10 +1169,6 @@ export function StaffDashboardTab() {
       if (filterAssignedTo && !extractStaffNames(a['Created By']).includes(filterAssignedTo)) {
         return false;
       }
-
-      const actDate = a['Activity Date'] || '';
-      if (appliedLedgerRange.after && actDate < appliedLedgerRange.after) return false;
-      if (appliedLedgerRange.before && actDate > appliedLedgerRange.before) return false;
 
       return true;
     });
@@ -1062,15 +1192,15 @@ export function StaffDashboardTab() {
 
     return matched;
   }, [
-    activities,
+    ledgerDateActivities,
     tableSearch,
-    tableExclude,
+    keywordFilters,
+    includeMatchMode,
     filterStatus,
     filterPriority,
     filterType,
     filterMemberId,
     filterAssignedTo,
-    appliedLedgerRange,
     sortField,
     sortAsc,
   ]);
@@ -1699,46 +1829,24 @@ export function StaffDashboardTab() {
           </div>
         </div>
 
-        {/* Ledger Search & Exclusion Toolbar */}
-        <div className="dashboard-no-print p-4 border-b border-stone-100 flex flex-col md:flex-row items-stretch md:items-center gap-2.5">
-          <div className="relative flex-1 min-w-0">
-            <Search className="w-4 h-4 text-stone-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
-            <input
-              type="text"
-              value={tableSearch}
-              onChange={(e) => {
-                setTableSearch(e.target.value);
-                setCurrentPage(1);
-              }}
-              placeholder="Search subject, member name, or notes..."
-              className="w-full pl-9 pr-3 py-2 rounded-xl bg-stone-50 hover:bg-white focus:bg-white border border-stone-200 focus:border-indigo-400 focus:outline-none text-xs sm:text-sm text-stone-800 transition-colors"
-            />
-          </div>
-
-          <div className="relative w-full md:w-60 shrink-0">
-            <Ban className="w-3.5 h-3.5 text-rose-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
-            <input
-              type="text"
-              value={tableExclude}
-              onChange={(e) => {
-                setTableExclude(e.target.value);
-                setCurrentPage(1);
-              }}
-              placeholder="Exclude phrase..."
-              title="Exclude activities whose subject or type contains this phrase"
-              className="w-full pl-8 pr-3 py-2 rounded-xl bg-rose-50/40 hover:bg-white focus:bg-white border border-rose-200/80 focus:border-rose-400 focus:outline-none text-xs sm:text-sm text-stone-800 transition-colors"
-            />
-          </div>
-
-          <button
-            type="button"
-            onClick={handleExportCsv}
-            className="px-3.5 py-2 rounded-xl bg-stone-100 hover:bg-stone-200 text-stone-800 font-semibold text-xs sm:text-sm transition-colors inline-flex items-center justify-center gap-1.5 shrink-0 cursor-pointer"
-          >
-            <Download className="w-4 h-4 text-indigo-600" />
-            <span>Export CSV</span>
-          </button>
-        </div>
+        {/* Ledger Search & Keyword Filter Toolbar */}
+        <LedgerKeywordFilterBar
+          searchValue={tableSearch}
+          onSearchChange={(val) => {
+            setTableSearch(val);
+            setCurrentPage(1);
+          }}
+          keywordFilters={keywordFilters}
+          keywordCounts={ledgerKeywordCounts}
+          includeMatchMode={includeMatchMode}
+          onIncludeMatchModeChange={handleIncludeMatchModeChange}
+          onToggleKeyword={handleToggleKeyword}
+          onAddKeyword={handleAddKeyword}
+          onRemoveKeyword={handleRemoveKeyword}
+          onClearAllKeywordStates={handleClearAllKeywordStates}
+          onResetDefaultKeywordStates={handleResetDefaultKeywordStates}
+          onExportCsv={handleExportCsv}
+        />
 
         {/* Ledger Table */}
         <div className="overflow-x-auto">
