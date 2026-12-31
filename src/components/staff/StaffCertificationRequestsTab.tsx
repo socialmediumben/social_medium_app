@@ -25,6 +25,7 @@ import {
   refreshCertificationRequests,
   approveCertificationRequest,
   rejectCertificationRequest,
+  resyncApprovedCertificationToNeon,
 } from '@/lib/certifications';
 import { BuddyAvatarBadge } from '@/components/buddy/BuddyAvatarBadge';
 import { useAuth } from '@/context/AuthContext';
@@ -53,7 +54,8 @@ export function StaffCertificationRequestsTab({
   } | null>(null);
   const [actionFeedback, setActionFeedback] = useState('');
   const [isProcessing, setIsProcessing] = useState(false);
-  const [actionToast, setActionToast] = useState<string | null>(null);
+  const [resyncingRequestId, setResyncingRequestId] = useState<string | null>(null);
+  const [actionToast, setActionToast] = useState<{ type: 'success' | 'error'; message: string } | null>(null);
 
   // Sync state with local events and cloud
   useEffect(() => {
@@ -78,14 +80,36 @@ export function StaffCertificationRequestsTab({
     try {
       const refreshed = await refreshCertificationRequests();
       setRequests(refreshed);
-      setActionToast(
-        isSandboxMode
+      setActionToast({
+        type: 'success',
+        message: isSandboxMode
           ? 'Demo certification requests refreshed (Sandbox Demo mode).'
-          : 'Certification requests synchronized with Neon cloud.'
-      );
+          : 'Certification requests synchronized with Neon cloud.',
+      });
       setTimeout(() => setActionToast(null), 3000);
     } finally {
       setIsRefreshing(false);
+    }
+  };
+
+  const handleResyncToNeon = async (req: CertificationRequest) => {
+    setResyncingRequestId(req.id);
+    try {
+      const res = await resyncApprovedCertificationToNeon(req.id);
+      if (res.success) {
+        setActionToast({
+          type: 'success',
+          message: `Synced ${req.toolName} (${req.level}) badge to ${req.memberName}'s Neon One account (Field 116)!`,
+        });
+      } else {
+        setActionToast({
+          type: 'error',
+          message: res.error || `Failed to sync ${req.toolName} badge to Neon One.`,
+        });
+      }
+      setTimeout(() => setActionToast(null), 5000);
+    } finally {
+      setResyncingRequestId(null);
     }
   };
 
@@ -105,13 +129,22 @@ export function StaffCertificationRequestsTab({
           reviewerId,
           actionFeedback.trim()
         );
-        if (res.success) {
-          setActionToast(
-            isSandboxMode
-              ? `Approved ${request.toolName} certification for ${request.memberName}! (Demo mode — no Neon CRM changes made.)`
-              : `Approved ${request.toolName} certification for ${request.memberName}! Added to Neon CRM.`
-          );
+        if (!res.success) {
+          setActionToast({
+            type: 'error',
+            message:
+              res.error ||
+              `Failed to approve ${request.toolName} in Neon One. Please try again.`,
+          });
+          setTimeout(() => setActionToast(null), 6000);
+          return;
         }
+        setActionToast({
+          type: 'success',
+          message: isSandboxMode
+            ? `Approved ${request.toolName} certification for ${request.memberName}! (Demo mode — no Neon CRM changes made.)`
+            : `Approved ${request.toolName} certification for ${request.memberName}! Badge saved to Neon CRM (Field 116).`,
+        });
       } else {
         const res = await rejectCertificationRequest(
           request.id,
@@ -120,16 +153,23 @@ export function StaffCertificationRequestsTab({
           actionFeedback.trim() || 'Please complete a hands-on walkthrough with staff before re-requesting.'
         );
         if (res.success) {
-          setActionToast(`Declined request for ${request.memberName}. Feedback recorded.`);
+          setActionToast({
+            type: 'success',
+            message: `Declined request for ${request.memberName}. Feedback recorded.`,
+          });
         }
       }
 
       setRequests(loadCertificationRequests());
       setActionTarget(null);
       setActionFeedback('');
-      setTimeout(() => setActionToast(null), 4000);
+      setTimeout(() => setActionToast(null), 4500);
     } catch (err: any) {
-      alert(err?.message || 'Error processing request.');
+      setActionToast({
+        type: 'error',
+        message: err?.message || 'Error processing request.',
+      });
+      setTimeout(() => setActionToast(null), 6000);
     } finally {
       setIsProcessing(false);
     }
@@ -189,15 +229,25 @@ export function StaffCertificationRequestsTab({
 
       {/* Action Toast Alert */}
       {actionToast && (
-        <div className="p-4 rounded-2xl bg-emerald-50 border border-emerald-200 text-emerald-900 text-xs sm:text-sm font-semibold flex items-center justify-between gap-3 animate-in fade-in">
+        <div
+          className={`p-4 rounded-2xl border text-xs sm:text-sm font-semibold flex items-center justify-between gap-3 animate-in fade-in ${
+            actionToast.type === 'error'
+              ? 'bg-rose-50 border-rose-200 text-rose-900'
+              : 'bg-emerald-50 border-emerald-200 text-emerald-900'
+          }`}
+        >
           <div className="flex items-center gap-2">
-            <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
-            <span>{actionToast}</span>
+            {actionToast.type === 'error' ? (
+              <AlertCircle className="w-4 h-4 text-rose-600 shrink-0" />
+            ) : (
+              <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
+            )}
+            <span>{actionToast.message}</span>
           </div>
           <button
             type="button"
             onClick={() => setActionToast(null)}
-            className="text-stone-400 hover:text-stone-700"
+            className="text-stone-400 hover:text-stone-700 cursor-pointer"
           >
             <X className="w-4 h-4" />
           </button>
@@ -482,7 +532,25 @@ export function StaffCertificationRequestsTab({
                     </button>
                   </div>
                 ) : (
-                  <div className="pt-2 text-right">
+                  <div className="pt-2.5 border-t border-stone-100 flex items-center justify-between gap-2">
+                    {req.status === 'approved' && !isSandboxMode ? (
+                      <button
+                        type="button"
+                        disabled={resyncingRequestId === req.id}
+                        onClick={() => handleResyncToNeon(req)}
+                        title="Push this approved certification badge directly to Neon One Field 116"
+                        className="px-2.5 py-1 rounded-lg bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 text-emerald-800 text-[11px] font-bold inline-flex items-center gap-1.5 transition-colors cursor-pointer disabled:opacity-50"
+                      >
+                        <RefreshCw
+                          className={`w-3 h-3 ${resyncingRequestId === req.id ? 'animate-spin' : ''}`}
+                        />
+                        <span>
+                          {resyncingRequestId === req.id ? 'Syncing...' : 'Sync Badge to Neon'}
+                        </span>
+                      </button>
+                    ) : (
+                      <span />
+                    )}
                     <button
                       type="button"
                       onClick={() =>

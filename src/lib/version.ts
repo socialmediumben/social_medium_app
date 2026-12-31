@@ -1,4 +1,4 @@
-export const APP_VERSION = '5.23.0';
+export const APP_VERSION = '5.24.0';
 
 export interface ChangelogRelease {
   version: string;
@@ -8,6 +8,17 @@ export interface ChangelogRelease {
 }
 
 export const CHANGELOG: ChangelogRelease[] = [
+  {
+    version: '5.24.0',
+    date: '2026-12-30',
+    title: 'Guest Snack Shack Checkout + Report Row Layout & Certification Badge Fixes',
+    changes: [
+      'Guest-Only Snack Shack Checkout (/store): Visitors who are not signed in can now add snacks/drinks to the self-checkout cart and tap "Checkout as Guest ($X.XX)" — or enter any custom amount ($1/$2/$5/$10 or custom input) in the Quick Guest Donation bar — to open Neon One\'s Snack Shack donation form (Campaign code: STORE) without needing an account. Signed-in members continue using their wallet/tab normally with guest checkout hidden.',
+      'Renamed "Snack Shack" Campaign Compatibility: Updated Store/Snack Shack donation exclusion checks in both social_medium_app and neon_kiosk so donations to the renamed "Snack Shack" (code STORE, ID 1) campaign remain cleanly excluded from philanthropic Give/Get and Member Stats totals.',
+      'Fixed Disappearing Contact Names on Laptop Screens (/staff): Updated Staff Reports row flexbox layout so participant names keep a guaranteed minimum width while inline controls wrap cleanly instead of crushing the name column on laptop viewports.',
+      'Fixed Approved Tool Certification Badges & Neon Field 116 Sync (/staff & /profile): Fixed approveCertificationRequest() and updateMemberCertificationsInNeon() to fetch each member\'s live existing Neon Field 116 certifications, resolve real Neon Checkbox Option IDs (auto-adding missing tool options to Field 116 if needed), normalize Beginner strings to "(Beginner)", surface any Neon API error instead of silently succeeding, display approved badges immediately on /profile, and provide a 1-click "Sync Badge to Neon" button on already-approved requests.',
+    ],
+  },
   {
     version: '5.23.0',
     date: '2026-12-30',

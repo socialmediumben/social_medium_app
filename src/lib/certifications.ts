@@ -13,7 +13,7 @@ import {
 import {
   fetchGlobalAppSettings,
   updateGlobalAppSettings,
-  updateMemberCertificationsInNeon,
+  grantMemberCertificationInNeon,
   createNeonActivity,
 } from './neon';
 
@@ -193,7 +193,7 @@ export async function submitCertificationRequest(
   const level = input.level || 'Beginner';
   const certString =
     input.certificationString ||
-    (level === 'Advanced' ? `${input.toolName} (Advanced)` : input.toolName);
+    (level === 'Advanced' ? `${input.toolName} (Advanced)` : `${input.toolName} (Beginner)`);
 
   // Check if member already has a pending request for this exact tool and level
   const existingPending = current.find(
@@ -266,11 +266,10 @@ export async function approveCertificationRequest(
     adminFeedback: adminFeedback || 'Certification reviewed and approved for independent operation.',
   };
 
-  current[index] = updatedReq;
-  saveCertificationRequests(current);
-
   // In Sandbox Demo mode or for demo requests, update local sandbox profile only and never call real Neon CRM
   if (isSandboxSession() || isSandboxCertificationRequest(req)) {
+    current[index] = updatedReq;
+    saveCertificationRequests(current);
     if (typeof window !== 'undefined' && isSandboxAccount(req.accountId)) {
       try {
         const profileKey = `sm_profile_${SANDBOX_ACCOUNT_ID}`;
@@ -294,36 +293,24 @@ export async function approveCertificationRequest(
     return { success: true, request: updatedReq };
   }
 
-  // 1. Grant Certification to Member Account
-  try {
-    let existingCerts: string[] = [];
-    if (typeof window !== 'undefined') {
-      const storedMember = localStorage.getItem(`sm_member_${req.accountId}`);
-      if (storedMember) {
-        const parsed = JSON.parse(storedMember);
-        existingCerts = Array.isArray(parsed.certifications) ? parsed.certifications : [];
-      } else if (isSandboxAccount(req.accountId)) {
-        const sandboxRaw = localStorage.getItem('sm_sandbox_member');
-        if (sandboxRaw) {
-          const parsed = JSON.parse(sandboxRaw);
-          existingCerts = Array.isArray(parsed.certifications) ? parsed.certifications : [];
-        }
-      }
-    }
-
-    // Add if not already present
-    const cleanCert = updatedReq.certificationString;
-    const certAlreadyGranted = existingCerts.some(
-      (c) => c.toLowerCase() === cleanCert.toLowerCase()
-    );
-
-    if (!certAlreadyGranted) {
-      const newCerts = [...existingCerts, cleanCert];
-      await updateMemberCertificationsInNeon(req.accountId, newCerts);
-    }
-  } catch (err) {
-    console.warn('[Certifications] Error updating member certifications:', err);
+  // 1. Grant Certification on Member's Live Neon One Account (Field 116 Checkbox — preserves existing badges)
+  const grantRes = await grantMemberCertificationInNeon(
+    req.accountId,
+    updatedReq.certificationString,
+    updatedReq.level
+  );
+  if (!grantRes.success) {
+    return {
+      success: false,
+      error:
+        grantRes.error ||
+        'Could not save certification badge to Neon One Field 116. Please try again.',
+    };
   }
+
+  // Persist approved status now that Neon One Field 116 has been updated
+  current[index] = updatedReq;
+  saveCertificationRequests(current);
 
   // 2. Automatically Log Activity to Neon CRM Constituent Ledger
   try {
@@ -354,6 +341,27 @@ export async function approveCertificationRequest(
   }
 
   return { success: true, request: updatedReq };
+}
+
+/**
+ * Re-syncs an already-approved certification request to the member's live Neon One
+ * Account Custom Field 116 (Checkbox), preserving all other existing certifications.
+ */
+export async function resyncApprovedCertificationToNeon(
+  requestId: string
+): Promise<{ success: boolean; certifications?: string[]; error?: string }> {
+  const current = loadCertificationRequests();
+  const req = current.find((r) => r.id === requestId);
+  if (!req) {
+    return { success: false, error: 'Certification request not found.' };
+  }
+  if (req.status !== 'approved') {
+    return { success: false, error: 'Only approved certifications can be synced to Neon One.' };
+  }
+  if (isSandboxSession() || isSandboxCertificationRequest(req)) {
+    return { success: true };
+  }
+  return grantMemberCertificationInNeon(req.accountId, req.certificationString, req.level);
 }
 
 /**

@@ -1099,45 +1099,166 @@ export async function updateMemberInterestsInNeon(
   }
 }
 
+function normalizeCertNameForNeon(raw: string, level?: 'Beginner' | 'Advanced'): string {
+  const clean = (raw || '').trim();
+  if (!clean) return '';
+  const lower = clean.toLowerCase();
+  if (lower.includes('(beginner)') || lower.includes('(advanced)') || lower.includes('(master)') || lower.includes('(level 2)')) {
+    return clean;
+  }
+  if (level === 'Advanced') return `${clean} (Advanced)`;
+  if (level === 'Beginner') return `${clean} (Beginner)`;
+  return clean;
+}
+
+async function resolveCertificationOptionValuesInNeon(
+  certNames: string[]
+): Promise<{ optionValues: Array<{ id: string; name: string }>; canonicalNames: string[] }> {
+  const cleanRequested = Array.from(
+    new Set(certNames.map((c) => String(c || '').trim()).filter(Boolean))
+  );
+  if (cleanRequested.length === 0) {
+    return { optionValues: [], canonicalNames: [] };
+  }
+
+  const fetchField116 = async () => {
+    const res = await fetch(`${NEON_PROXY_URL}/api/v2/customFields/116`, { cache: 'no-store' });
+    if (!res.ok) {
+      throw new Error(`Failed to fetch Neon Certifications field #116 (HTTP ${res.status}).`);
+    }
+    return res.json();
+  };
+
+  let fieldDef = await fetchField116();
+  let existingOptions: Array<{ id?: string | number; name?: string; [key: string]: any }> =
+    Array.isArray(fieldDef?.optionValues) ? fieldDef.optionValues : [];
+
+  const matchOption = (
+    name: string,
+    opts: Array<{ id?: string | number; name?: string }>
+  ): { id: string; name: string } | null => {
+    const lower = name.toLowerCase();
+    const exact = opts.find((o) => String(o.name || '').trim().toLowerCase() === lower);
+    if (exact && exact.id !== undefined) {
+      return { id: String(exact.id), name: String(exact.name || '').trim() };
+    }
+    if (!lower.includes('(beginner)') && !lower.includes('(advanced)')) {
+      const beginnerCandidate = `${lower} (beginner)`;
+      const beginnerMatch = opts.find(
+        (o) => String(o.name || '').trim().toLowerCase() === beginnerCandidate
+      );
+      if (beginnerMatch && beginnerMatch.id !== undefined) {
+        return { id: String(beginnerMatch.id), name: String(beginnerMatch.name || '').trim() };
+      }
+    }
+    return null;
+  };
+
+  // Identify any requested certifications that don't yet exist as checkbox options on Neon Field 116
+  const missingCanonicalNames: string[] = [];
+  for (const raw of cleanRequested) {
+    if (!matchOption(raw, existingOptions)) {
+      const canonical = normalizeCertNameForNeon(raw, 'Beginner');
+      if (
+        canonical &&
+        !missingCanonicalNames.some((m) => m.toLowerCase() === canonical.toLowerCase())
+      ) {
+        missingCanonicalNames.push(canonical);
+      }
+    }
+  }
+
+  // Safely append missing options to Neon Field 116 while preserving every existing option ID
+  if (missingCanonicalNames.length > 0) {
+    const updatedPayload = {
+      ...fieldDef,
+      optionValues: [
+        ...existingOptions,
+        ...missingCanonicalNames.map((name) => ({
+          name,
+          visibleOnPublicForms: true,
+          visibleOnConstituentForms: true,
+        })),
+      ],
+    };
+    const putRes = await fetch(`${NEON_PROXY_URL}/api/v2/customFields/116`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(updatedPayload),
+    });
+    if (!putRes.ok) {
+      const errData = await putRes.json().catch(() => null);
+      const errMsg =
+        errData?.message ||
+        errData?.[0]?.message ||
+        `Failed to add new certification option(s) (${missingCanonicalNames.join(', ')}) to Neon Field 116.`;
+      throw new Error(errMsg);
+    }
+    // Re-fetch Field 116 to obtain the newly assigned Neon Option IDs
+    fieldDef = await fetchField116();
+    existingOptions = Array.isArray(fieldDef?.optionValues) ? fieldDef.optionValues : [];
+  }
+
+  const resolvedById = new Map<string, { id: string; name: string }>();
+  for (const raw of cleanRequested) {
+    const matched = matchOption(raw, existingOptions);
+    if (matched) {
+      resolvedById.set(matched.id, matched);
+    }
+  }
+
+  const optionValues = Array.from(resolvedById.values());
+  return {
+    optionValues,
+    canonicalNames: optionValues.map((o) => o.name),
+  };
+}
+
+function updateLocalCertCaches(accountIds: string[], certifications: string[]) {
+  if (typeof window === 'undefined') return;
+  const cleanIds = Array.from(new Set(accountIds.map((id) => String(id || '').trim()).filter(Boolean)));
+  try {
+    for (const id of cleanIds) {
+      const storedMember = localStorage.getItem(`sm_member_${id}`);
+      if (storedMember) {
+        const parsed = JSON.parse(storedMember);
+        parsed.certifications = certifications;
+        localStorage.setItem(`sm_member_${id}`, JSON.stringify(parsed));
+      }
+    }
+    const activeSession = localStorage.getItem('sm_active_member');
+    if (activeSession) {
+      const parsedActive = JSON.parse(activeSession);
+      const activeId = String(parsedActive.accountId || '').trim();
+      const activeTap = String(parsedActive.tapCard || '').trim();
+      if (cleanIds.some((id) => id === activeId || id === activeTap)) {
+        parsedActive.certifications = certifications;
+        localStorage.setItem('sm_active_member', JSON.stringify(parsedActive));
+      }
+    }
+    window.dispatchEvent(
+      new CustomEvent('sm_member_updated', {
+        detail: { accountId: cleanIds[0] || '', accountIds: cleanIds, certifications },
+      })
+    );
+  } catch (_) {}
+}
+
 /**
- * Updates the member's Certifications (Field 116) in Neon One and local cache.
+ * Updates the member's Certifications (Field 116, Checkbox) in Neon One and local cache.
+ * Resolves exact Neon Option IDs (and safely adds missing options to Field 116 if needed).
  */
 export async function updateMemberCertificationsInNeon(
   accountId: string,
   certifications: string[]
-): Promise<NeonUpdateResult> {
+): Promise<NeonUpdateResult & { certifications?: string[] }> {
   if (!accountId) {
     return { success: false, error: 'No account ID provided for update.' };
   }
 
-  // Update local cache & dispatch update event
-  if (typeof window !== 'undefined') {
-    try {
-      const storedMember = localStorage.getItem(`sm_member_${accountId}`);
-      if (storedMember) {
-        const parsed = JSON.parse(storedMember);
-        parsed.certifications = certifications;
-        localStorage.setItem(`sm_member_${accountId}`, JSON.stringify(parsed));
-      }
-      // Also update active session member if applicable
-      const activeSession = localStorage.getItem('sm_active_member');
-      if (activeSession) {
-        const parsedActive = JSON.parse(activeSession);
-        if (parsedActive.accountId === accountId || parsedActive.tapCard === accountId) {
-          parsedActive.certifications = certifications;
-          localStorage.setItem('sm_active_member', JSON.stringify(parsedActive));
-        }
-      }
-      window.dispatchEvent(
-        new CustomEvent('sm_member_updated', {
-          detail: { accountId, certifications },
-        })
-      );
-    } catch (_) {}
-  }
-
   // Handle sandbox account
   if (isSandboxAccount(accountId)) {
+    updateLocalCertCaches([accountId], certifications);
     if (typeof window !== 'undefined') {
       try {
         const stored = localStorage.getItem('sm_sandbox_member');
@@ -1148,23 +1269,25 @@ export async function updateMemberCertificationsInNeon(
         }
       } catch (_) {}
     }
-    return { success: true };
+    return { success: true, certifications };
   }
 
   try {
+    const resolvedAccountId = (await resolveNeonAccountId(accountId)) || accountId;
+    const { optionValues, canonicalNames } = await resolveCertificationOptionValuesInNeon(certifications);
+
     const payload = {
       individualAccount: {
         accountCustomFields: [
           {
             id: '116',
-            value: certifications.join('; '),
-            optionValues: certifications.map((c) => ({ name: c })),
+            optionValues,
           },
         ],
       },
     };
 
-    const response = await fetch(`${NEON_PROXY_URL}/api/v2/accounts/${accountId}`, {
+    const response = await fetch(`${NEON_PROXY_URL}/api/v2/accounts/${resolvedAccountId}`, {
       method: 'PATCH',
       headers: {
         'Content-Type': 'application/json',
@@ -1177,15 +1300,91 @@ export async function updateMemberCertificationsInNeon(
       const msg =
         errData?.message ||
         errData?.[0]?.message ||
-        'Failed to update certifications in Neon One.';
+        `Failed to update certifications in Neon One (HTTP ${response.status}).`;
       return { success: false, error: msg };
     }
 
-    return { success: true };
+    updateLocalCertCaches([accountId, resolvedAccountId], canonicalNames);
+    return { success: true, certifications: canonicalNames };
   } catch (err: any) {
     return {
       success: false,
       error: err.message || 'Error updating certifications in Neon One.',
+    };
+  }
+}
+
+/**
+ * Fetches a member's LIVE existing certifications from Neon One Field 116, merges the newly
+ * granted certification without overwriting prior certifications, and PATCHes Field 116 with
+ * valid Neon Checkbox option IDs.
+ */
+export async function grantMemberCertificationInNeon(
+  accountId: string,
+  certificationString: string,
+  level?: 'Beginner' | 'Advanced'
+): Promise<NeonUpdateResult & { certifications?: string[] }> {
+  if (!accountId || !certificationString?.trim()) {
+    return { success: false, error: 'Account ID and certification name are required.' };
+  }
+
+  const normalizedNewCert = normalizeCertNameForNeon(certificationString, level);
+
+  if (isSandboxAccount(accountId)) {
+    let existingCerts: string[] = [];
+    if (typeof window !== 'undefined') {
+      try {
+        const stored = localStorage.getItem('sm_sandbox_member') || localStorage.getItem(`sm_member_${accountId}`);
+        if (stored) {
+          const parsed = JSON.parse(stored);
+          if (Array.isArray(parsed.certifications)) existingCerts = parsed.certifications;
+        }
+      } catch (_) {}
+    }
+    const merged = existingCerts.some((c) => c.toLowerCase() === normalizedNewCert.toLowerCase())
+      ? existingCerts
+      : [...existingCerts, normalizedNewCert];
+    return updateMemberCertificationsInNeon(accountId, merged);
+  }
+
+  try {
+    const resolvedAccountId = (await resolveNeonAccountId(accountId)) || accountId;
+
+    // Fetch live Neon account so we preserve all existing certifications on Field 116
+    let liveExistingCerts: string[] = [];
+    const accRes = await fetch(`${NEON_PROXY_URL}/api/v2/accounts/${resolvedAccountId}`, {
+      cache: 'no-store',
+    });
+    if (accRes.ok) {
+      const accData = await accRes.json().catch(() => null);
+      const ind = accData?.individualAccount || accData?.companyAccount;
+      const customFields = Array.isArray(ind?.accountCustomFields) ? ind.accountCustomFields : [];
+      const certField = customFields.find(
+        (cf: any) =>
+          String(cf.id) === '116' || String(cf.name || '').trim().toLowerCase() === 'certifications'
+      );
+      if (certField) {
+        if (Array.isArray(certField.optionValues)) {
+          liveExistingCerts = certField.optionValues
+            .map((opt: any) => String(opt?.name || opt || '').trim())
+            .filter(Boolean);
+        } else if (certField.value) {
+          liveExistingCerts = [String(certField.value).trim()].filter(Boolean);
+        }
+      }
+    }
+
+    const merged = liveExistingCerts.some(
+      (c) => c.toLowerCase() === normalizedNewCert.toLowerCase()
+    )
+      ? liveExistingCerts
+      : [...liveExistingCerts, normalizedNewCert];
+
+    return await updateMemberCertificationsInNeon(resolvedAccountId, merged);
+  } catch (err: any) {
+    return {
+      success: false,
+      error: err.message || 'Error granting certification in Neon One.',
     };
   }
 }
@@ -3195,11 +3394,11 @@ export const NEON_GENERAL_DONATION_FORM_URL =
   'https://socialmedium.app.neoncrm.com/forms/donate';
 
 /**
- * Returns the official Neon One Donation or Checkout URL with Campaign Store (STORE, ID 1).
- * Specifically routes Store Tab Settlement and Wallet Preloads to the store donation form.
+ * Returns the official Neon One Donation or Checkout URL with Campaign Snack Shack (STORE, ID 1).
+ * Routes Store Tab Settlement, Wallet Preloads, and Guest Snack Shack Donations to the store donation form.
  */
 export function getNeonDonationUrl(
-  purpose: 'general' | 'top_up' | 'tab_settle' = 'general',
+  purpose: 'general' | 'top_up' | 'tab_settle' | 'guest_snack' = 'general',
   amount?: number,
   accountId?: string
 ): string {
@@ -3214,7 +3413,7 @@ export function getNeonDonationUrl(
       : null;
 
   let base = NEON_GENERAL_DONATION_FORM_URL;
-  if (purpose === 'tab_settle' || purpose === 'top_up') {
+  if (purpose === 'tab_settle' || purpose === 'top_up' || purpose === 'guest_snack') {
     base = customStoreUrl || NEON_STORE_DONATION_FORM_URL;
   } else {
     base = customGeneralUrl || customStoreUrl || NEON_GENERAL_DONATION_FORM_URL;
@@ -3224,7 +3423,7 @@ export function getNeonDonationUrl(
   if (amount && amount > 0) {
     params.set('amount', amount.toFixed(2));
   }
-  if (accountId) {
+  if (accountId && purpose !== 'guest_snack') {
     params.set('donor.accountId', accountId);
     params.set('accountId', accountId);
   }
@@ -3236,6 +3435,12 @@ export function getNeonDonationUrl(
     params.set('campaignCode', STORE_CAMPAIGN_CODE);
   } else if (purpose === 'top_up') {
     params.set('purpose', 'Store Gift Card Preload');
+    params.set('campaign.id', STORE_CAMPAIGN_ID);
+    params.set('campaignId', STORE_CAMPAIGN_ID);
+    params.set('campaign', STORE_CAMPAIGN_CODE);
+    params.set('campaignCode', STORE_CAMPAIGN_CODE);
+  } else if (purpose === 'guest_snack') {
+    params.set('purpose', 'Snack Shack Guest Donation');
     params.set('campaign.id', STORE_CAMPAIGN_ID);
     params.set('campaignId', STORE_CAMPAIGN_ID);
     params.set('campaign', STORE_CAMPAIGN_CODE);
@@ -3924,14 +4129,15 @@ export function isStoreCampaignDonation(d: any): boolean {
   const acknowledgeeName = (d.acknowledgee?.name || '').trim().toLowerCase();
 
   // All previous legacy donations prior to campaign setup were snack store transactions.
-  // A donation counts toward Hard Credit only if it has an explicit philanthropic campaign (not Store).
+  // A donation counts toward Hard Credit only if it has an explicit philanthropic campaign (not Store / Snack Shack).
   const hasSpecificPhilanthropicCampaign = Boolean(
     d.campaign &&
       d.campaign.id &&
       String(d.campaign.id) !== '1' &&
       String(d.campaign.id) !== STORE_CAMPAIGN_ID &&
       campName !== 'store' &&
-      !campName.includes('store')
+      !campName.includes('store') &&
+      !campName.includes('snack shack')
   );
 
   return (
@@ -3940,12 +4146,16 @@ export function isStoreCampaignDonation(d: any): boolean {
     campId === STORE_CAMPAIGN_ID ||
     campName === 'store' ||
     campName.includes('store') ||
+    campName.includes('snack shack') ||
     campName.includes('wallet') ||
     campName.includes('tab') ||
     originCategory === 'store order form' ||
     originCategory.includes('store') ||
+    originCategory.includes('snack shack') ||
     originDetail.includes('store') ||
-    acknowledgeeName.includes('store')
+    originDetail.includes('snack shack') ||
+    acknowledgeeName.includes('store') ||
+    acknowledgeeName.includes('snack shack')
   );
 }
 

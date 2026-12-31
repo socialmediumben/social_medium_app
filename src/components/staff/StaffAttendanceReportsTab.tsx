@@ -4325,9 +4325,9 @@ export function StaffAttendanceReportsTab({
                 }`}
               >
                 {/* Main Row */}
-                <div className="p-3.5 sm:p-4 flex flex-col lg:flex-row lg:items-center justify-between gap-3.5">
+                <div className="p-3.5 sm:p-4 flex flex-wrap items-center justify-between gap-3">
                   {/* Left: Checkbox + Participant Identity + Status Badges */}
-                  <div className="min-w-0 flex-1 space-y-1.5">
+                  <div className="min-w-[240px] flex-1 basis-[260px] space-y-1.5">
                     <div className="flex flex-wrap items-center gap-2">
                       <input
                         type="checkbox"
@@ -4338,7 +4338,7 @@ export function StaffAttendanceReportsTab({
                         title="Select for bulk edit (Shift+Click for range)"
                         className="w-4 h-4 rounded border-stone-300 text-indigo-600 focus:ring-indigo-500 cursor-pointer shrink-0"
                       />
-                      <span className="font-fredoka font-bold text-base text-stone-900 truncate">
+                      <span className="font-fredoka font-bold text-base text-stone-900 break-words">
                         {p.name}
                       </span>
 
@@ -4750,7 +4750,7 @@ export function StaffAttendanceReportsTab({
                     onClick={() =>
                       setExpandedRows((prev) => ({ ...prev, [p.accountId]: !prev[p.accountId] }))
                     }
-                    className="flex items-center justify-between lg:justify-start gap-2.5 px-3 py-2 rounded-xl bg-stone-50 hover:bg-stone-100 border border-stone-200/80 text-left transition-colors cursor-pointer lg:min-w-[225px]"
+                    className="flex items-center justify-between sm:justify-start gap-2.5 px-3 py-2 rounded-xl bg-stone-50 hover:bg-stone-100 border border-stone-200/80 text-left transition-colors cursor-pointer shrink-0 sm:min-w-[210px]"
                     title="Click to expand last 5 check-ins, staff activities & notes"
                   >
                     <div className="min-w-0">
@@ -4792,7 +4792,7 @@ export function StaffAttendanceReportsTab({
                   </button>
 
                   {/* Right: Inline Controls (respecting Row Preview toggles) */}
-                  <div className="flex flex-wrap items-center gap-2 shrink-0">
+                  <div className="flex flex-wrap items-center gap-2">
                     {/* 1-Click Verified Toggle */}
                     {previewFields.verified && (
                       <button

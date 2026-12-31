@@ -55,6 +55,9 @@ export default function StoreAndDonatePage() {
   const [customItemPrice, setCustomItemPrice] = useState('');
   const [showCustomModal, setShowCustomModal] = useState(false);
 
+  // Guest Snack Shack Donation Input (only visible when not signed in)
+  const [guestDonationInput, setGuestDonationInput] = useState('');
+
   // Top-Up / Settle Payment Modal Form (2-step: 1. Open donation form, 2. Confirm completed payment)
   const [showTopUpModal, setShowTopUpModal] = useState(false);
   const [topUpInput, setTopUpInput] = useState('25');
@@ -176,6 +179,11 @@ export default function StoreAndDonatePage() {
   const totalItemCount = cart.reduce((sum, item) => sum + item.quantity, 0);
   const projectedBalance = balance - cartTotal;
   const wouldExceedTab = projectedBalance < -MAX_STORE_TAB_LIMIT;
+  const parsedGuestDonation = parseFloat(guestDonationInput);
+  const validGuestDonation =
+    !isNaN(parsedGuestDonation) && parsedGuestDonation > 0
+      ? Math.round(parsedGuestDonation * 100) / 100
+      : undefined;
 
   // Cart Modifiers
   const addToCart = (item: StoreItem) => {
@@ -503,26 +511,94 @@ export default function StoreAndDonatePage() {
               )}
             </div>
           ) : (
-            <div className="p-6 rounded-3xl bg-amber-50 border border-amber-200 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-              <div className="flex items-center gap-3">
-                <div className="w-10 h-10 rounded-2xl bg-amber-500/20 text-amber-900 flex items-center justify-center font-bold shrink-0">
-                  <Lock className="w-5 h-5 text-amber-700" />
+            <div className="p-5 sm:p-6 rounded-3xl bg-gradient-to-br from-amber-50/90 via-white to-emerald-50/60 border border-amber-200/90 shadow-xs space-y-4">
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                <div className="flex items-start gap-3">
+                  <div className="w-10 h-10 rounded-2xl bg-emerald-100 text-emerald-800 flex items-center justify-center shrink-0 border border-emerald-200">
+                    <ShoppingBag className="w-5 h-5" />
+                  </div>
+                  <div>
+                    <h3 className="font-fredoka font-bold text-stone-900 text-base">
+                      Guest Snack Shack Checkout &amp; Member Sign-In
+                    </h3>
+                    <p className="text-xs text-stone-600 leading-relaxed mt-0.5">
+                      <strong>Visiting as a guest?</strong> Add snacks to your cart below to calculate your total, or enter a custom Snack Shack donation right here—no account needed. <strong>Members:</strong> sign in to use your wallet or tab.
+                    </p>
+                  </div>
                 </div>
-                <div>
-                  <h3 className="font-bold text-amber-950 text-sm">
-                    Sign in to use Self-Checkout & Tab
-                  </h3>
-                  <p className="text-xs text-amber-800">
-                    Connect your Social Medium tap card or sign in to charge purchases to your balance or tab.
-                  </p>
+                <Link
+                  href="/"
+                  className="px-4 py-2 rounded-xl bg-stone-900 hover:bg-stone-800 text-white font-bold text-xs transition-colors shadow-xs inline-flex items-center justify-center gap-1.5 shrink-0"
+                >
+                  <Lock className="w-3.5 h-3.5 text-amber-300" />
+                  <span>Member Sign In</span>
+                </Link>
+              </div>
+
+              {/* Quick Custom Guest Donation Bar (Snack Shack / STORE Campaign) */}
+              <div className="pt-3.5 border-t border-amber-200/60 flex flex-col md:flex-row md:items-center gap-2.5">
+                <div className="flex items-center gap-1.5 shrink-0">
+                  <span className="text-[11px] font-bold uppercase tracking-wider text-stone-500 mr-1">
+                    Quick Guest Donation:
+                  </span>
+                  {[1, 2, 5, 10].map((amt) => {
+                    const isSelected = validGuestDonation === amt;
+                    return (
+                      <button
+                        key={amt}
+                        type="button"
+                        onClick={() => setGuestDonationInput(String(amt))}
+                        className={`px-2.5 py-1.5 rounded-xl font-mono text-xs font-bold border transition-colors cursor-pointer ${
+                          isSelected
+                            ? 'bg-emerald-600 text-white border-emerald-600 shadow-2xs'
+                            : 'bg-white hover:bg-emerald-50 text-stone-700 border-stone-200 hover:border-emerald-300'
+                        }`}
+                      >
+                        ${amt}
+                      </button>
+                    );
+                  })}
+                </div>
+
+                <div className="flex items-center gap-2 flex-1">
+                  <div className="relative flex-1 min-w-[120px]">
+                    <span className="absolute left-3 top-1/2 -translate-y-1/2 text-stone-400 font-bold text-xs">
+                      $
+                    </span>
+                    <input
+                      type="number"
+                      min="0.25"
+                      step="0.25"
+                      value={guestDonationInput}
+                      onChange={(e) => setGuestDonationInput(e.target.value)}
+                      placeholder="Custom amount"
+                      aria-label="Custom guest Snack Shack donation amount"
+                      className="w-full pl-7 pr-3 py-2 rounded-xl border border-stone-200 bg-white font-mono text-xs text-stone-900 focus:outline-none focus:border-emerald-500"
+                    />
+                  </div>
+                  <a
+                    href={getNeonDonationUrl('guest_snack', validGuestDonation)}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    onClick={() => {
+                      setCheckoutNotice({
+                        type: 'success',
+                        text: validGuestDonation
+                          ? `Opened Neon One Snack Shack donation form for $${validGuestDonation.toFixed(2)} — thank you for supporting Social Medium!`
+                          : 'Opened Neon One Snack Shack donation form — enter any custom amount to complete your snack donation!',
+                      });
+                    }}
+                    className="px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-xs transition-colors shadow-xs inline-flex items-center gap-1.5 shrink-0 cursor-pointer"
+                  >
+                    <span>
+                      {validGuestDonation
+                        ? `Donate $${validGuestDonation.toFixed(2)} as Guest`
+                        : 'Donate as Guest'}
+                    </span>
+                    <ExternalLink className="w-3.5 h-3.5" />
+                  </a>
                 </div>
               </div>
-              <Link
-                href="/"
-                className="px-4 py-2 rounded-xl bg-amber-600 hover:bg-amber-700 text-white font-bold text-xs transition-colors shadow-xs"
-              >
-                Sign In Now
-              </Link>
             </div>
           )}
 
@@ -703,7 +779,9 @@ export default function StoreAndDonatePage() {
                     <ShoppingBag className="w-8 h-8 mx-auto opacity-40 mb-1" />
                     <p className="text-xs">Your self-checkout cart is empty.</p>
                     <p className="text-[11px] text-stone-400">
-                      Select drinks, snacks, or maker supplies on the left to add them.
+                      {member
+                        ? 'Select drinks, snacks, or maker supplies on the left to add them.'
+                        : 'Select drinks or snacks on the left to add up your total and check out as a guest, or enter a custom amount above.'}
                     </p>
                   </div>
                 ) : (
@@ -753,51 +831,89 @@ export default function StoreAndDonatePage() {
                       ))}
                     </div>
 
-                    {/* Totals Summary */}
-                    <div className="pt-3 border-t border-stone-100 space-y-2 text-xs">
-                      <div className="flex items-center justify-between text-stone-600">
-                        <span>Items ({totalItemCount}):</span>
-                        <span className="font-mono font-bold text-stone-900">${cartTotal.toFixed(2)}</span>
-                      </div>
-                      <div className="flex items-center justify-between text-stone-600">
-                        <span>Current Wallet Balance:</span>
-                        <span className={`font-mono font-bold ${balance >= 0 ? 'text-emerald-700' : 'text-amber-800'}`}>
-                          {balance < 0 ? `-$${tabDebt.toFixed(2)}` : `$${balance.toFixed(2)}`}
-                        </span>
-                      </div>
-                      <div className="flex items-center justify-between font-bold text-sm pt-2 border-t border-dashed border-stone-200">
-                        <span>Projected Balance:</span>
-                        <span className={`font-mono ${projectedBalance >= 0 ? 'text-emerald-700' : 'text-amber-800'}`}>
-                          {projectedBalance < 0 ? `-$${Math.abs(projectedBalance).toFixed(2)}` : `$${projectedBalance.toFixed(2)}`}
-                        </span>
-                      </div>
+                    {/* Totals Summary & Checkout Action (Member Wallet/Tab vs. Guest Snack Shack Checkout) */}
+                    {member ? (
+                      <>
+                        <div className="pt-3 border-t border-stone-100 space-y-2 text-xs">
+                          <div className="flex items-center justify-between text-stone-600">
+                            <span>Items ({totalItemCount}):</span>
+                            <span className="font-mono font-bold text-stone-900">${cartTotal.toFixed(2)}</span>
+                          </div>
+                          <div className="flex items-center justify-between text-stone-600">
+                            <span>Current Wallet Balance:</span>
+                            <span className={`font-mono font-bold ${balance >= 0 ? 'text-emerald-700' : 'text-amber-800'}`}>
+                              {balance < 0 ? `-$${tabDebt.toFixed(2)}` : `$${balance.toFixed(2)}`}
+                            </span>
+                          </div>
+                          <div className="flex items-center justify-between font-bold text-sm pt-2 border-t border-dashed border-stone-200">
+                            <span>Projected Balance:</span>
+                            <span className={`font-mono ${projectedBalance >= 0 ? 'text-emerald-700' : 'text-amber-800'}`}>
+                              {projectedBalance < 0 ? `-$${Math.abs(projectedBalance).toFixed(2)}` : `$${projectedBalance.toFixed(2)}`}
+                            </span>
+                          </div>
 
-                      {wouldExceedTab && (
-                        <div className="p-2 rounded-xl bg-red-50 border border-red-200 text-red-800 text-[11px] font-semibold leading-snug">
-                          ⚠️ Exceeds $25.00 tab limit! Settle tab via Neon One to proceed.
+                          {wouldExceedTab && (
+                            <div className="p-2 rounded-xl bg-red-50 border border-red-200 text-red-800 text-[11px] font-semibold leading-snug">
+                              ⚠️ Exceeds $25.00 tab limit! Settle tab via Neon One to proceed.
+                            </div>
+                          )}
                         </div>
-                      )}
-                    </div>
 
-                    {/* Checkout Button */}
-                    <button
-                      type="button"
-                      onClick={handleConfirmCheckout}
-                      disabled={isProcessingCheckout || wouldExceedTab || !member}
-                      className="w-full py-3 px-4 rounded-2xl bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-sm transition-colors flex items-center justify-center gap-2 shadow-sm cursor-pointer disabled:opacity-50"
-                    >
-                      {isProcessingCheckout ? (
-                        <span>Processing...</span>
-                      ) : (
-                        <>
-                          <CheckCircle2 className="w-4 h-4" />
-                          <span>Confirm &amp; Deduct ${cartTotal.toFixed(2)}</span>
-                        </>
-                      )}
-                    </button>
-                    <p className="text-[10px] text-stone-400 text-center">
-                      Funds deducted from your wallet/tab. No card required.
-                    </p>
+                        <button
+                          type="button"
+                          onClick={handleConfirmCheckout}
+                          disabled={isProcessingCheckout || wouldExceedTab}
+                          className="w-full py-3 px-4 rounded-2xl bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-sm transition-colors flex items-center justify-center gap-2 shadow-sm cursor-pointer disabled:opacity-50"
+                        >
+                          {isProcessingCheckout ? (
+                            <span>Processing...</span>
+                          ) : (
+                            <>
+                              <CheckCircle2 className="w-4 h-4" />
+                              <span>Confirm &amp; Deduct ${cartTotal.toFixed(2)}</span>
+                            </>
+                          )}
+                        </button>
+                        <p className="text-[10px] text-stone-400 text-center">
+                          Funds deducted from your wallet/tab. No card required.
+                        </p>
+                      </>
+                    ) : (
+                      <>
+                        <div className="pt-3 border-t border-stone-100 space-y-2 text-xs">
+                          <div className="flex items-center justify-between text-stone-600">
+                            <span>Items ({totalItemCount}):</span>
+                            <span className="font-mono font-bold text-stone-900">${cartTotal.toFixed(2)}</span>
+                          </div>
+                          <div className="flex items-center justify-between font-bold text-sm pt-2 border-t border-dashed border-stone-200">
+                            <span className="text-stone-900">Guest Checkout Total:</span>
+                            <span className="font-mono text-emerald-700">${cartTotal.toFixed(2)}</span>
+                          </div>
+                        </div>
+
+                        <a
+                          href={getNeonDonationUrl('guest_snack', cartTotal)}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          onClick={() => {
+                            setCheckoutNotice({
+                              type: 'success',
+                              text: `Guest total: $${cartTotal.toFixed(2)} — complete your Snack Shack donation in the Neon One tab that just opened. Thank you!`,
+                            });
+                          }}
+                          className="w-full py-3 px-4 rounded-2xl bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-sm transition-colors flex items-center justify-center gap-2 shadow-sm cursor-pointer"
+                        >
+                          <span>Checkout as Guest (${cartTotal.toFixed(2)})</span>
+                          <ExternalLink className="w-4 h-4" />
+                        </a>
+                        <p className="text-[10px] text-stone-500 text-center leading-relaxed">
+                          Opens Neon One&apos;s secure <strong>Snack Shack</strong> donation form (no account required).{' '}
+                          <Link href="/" className="text-emerald-700 font-semibold hover:underline">
+                            Member? Sign in for tab
+                          </Link>
+                        </p>
+                      </>
+                    )}
                   </div>
                 )}
               </div>

@@ -312,6 +312,31 @@ export default function ProfilePage() {
     };
   }, [member?.accountId]);
 
+  useEffect(() => {
+    if (!member?.accountId) return;
+    const handleMemberUpdated = (e: Event) => {
+      const detail = (e as CustomEvent)?.detail;
+      if (!detail || !Array.isArray(detail.certifications)) return;
+      const targetIds: string[] = Array.isArray(detail.accountIds)
+        ? detail.accountIds
+        : detail.accountId
+        ? [detail.accountId]
+        : [];
+      const matchesMe = targetIds.some(
+        (id) =>
+          id.toLowerCase() === (member.accountId || '').toLowerCase() ||
+          (member.tapCard && id.toLowerCase() === member.tapCard.toLowerCase())
+      );
+      if (matchesMe) {
+        updateMember({ certifications: detail.certifications });
+      }
+    };
+    window.addEventListener('sm_member_updated', handleMemberUpdated);
+    return () => {
+      window.removeEventListener('sm_member_updated', handleMemberUpdated);
+    };
+  }, [member?.accountId, member?.tapCard, updateMember]);
+
   const levelInfo = calculateLevelFromXp(member?.xp, levelTiers);
 
   useEffect(() => {
@@ -432,7 +457,15 @@ export default function ProfilePage() {
     setIsEditingInterests(false);
   };
 
-  const certifications = member.certifications || [];
+  const approvedRequestCerts = myCertRequests
+    .filter((r) => r.status === 'approved')
+    .map((r) =>
+      r.certificationString ||
+      (r.level === 'Advanced' ? `${r.toolName} (Advanced)` : `${r.toolName} (Beginner)`)
+    );
+  const certifications = Array.from(
+    new Set([...(member.certifications || []), ...approvedRequestCerts].filter(Boolean))
+  );
   const deduplicatedCerts = SMCertifications.dedupeAndGroup(certifications);
   const greetingName = getGreetingName(member);
 
@@ -846,7 +879,7 @@ export default function ProfilePage() {
           <MemberStatsCard
             variant="profile"
             accountId={member.accountId}
-            knownCertifications={member.certifications}
+            knownCertifications={certifications}
             knownVolunteerHours={member.volunteerHours}
             knownMembershipStatus={member.membershipStatus}
           />
